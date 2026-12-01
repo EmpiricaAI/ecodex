@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Security
+- **A symlinked `.git` can no longer extend `writable_git` into another repository.** `.git` is writable under that grant, so an agent could replace it with a symlink to another checkout's pointer file, whose back-pointer then satisfied the 0.170.1 containment check and granted writes to that repository's git state (its `hooks/` and `config` too when the target was a `--separate-git-dir` repository). The expansion now requires `.git` to be a regular file. The exposure was in 0.170.1 and 0.170.2, and only affects sessions that turn `writable_git` on.
+
 ## [0.170.2] - 2026-11-27
 
 ### Fixed
