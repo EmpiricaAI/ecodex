@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.172.0] - 2026-12-01
+
 ### Changed
 - **Empirica hooks re-vendored from core 1.17.20** (`ba5e6160e142`; CI's empirica-core pin moves to it; seven vendored files and the manifest change across 1.17.19 and 1.17.20). It carries core's fixes for three findings from ecodex's 0.170.1 review. In discipline mode, `source-add --visibility shared` or `public` is now treated as a change, since it registers on Cortex at call time. A prompt's plan, spec or implementation words no longer count when they are part of a file name (`plan.md`, `specs/README`); a prompt that only mentions a plan still loses the out-of-loop budget. A null prompt or invalid input no longer crashes the context tracker.
 
@@ -1220,7 +1222,8 @@ alpha-only above `0.137`, so ecodex ships a clean `0.146.0` on the pinned
 
 Pre-release development. Not yet versioned. The full pre-versioning history is in the git log and on the [build/v1-plugin branch](https://github.com/EmpiricaAI/ecodex/commits/build/v1-plugin).
 
-[Unreleased]: https://github.com/EmpiricaAI/ecodex/compare/v0.170.3...HEAD
+[Unreleased]: https://github.com/EmpiricaAI/ecodex/compare/v0.172.0...HEAD
+[0.172.0]: https://github.com/EmpiricaAI/ecodex/compare/v0.172.0...v0.172.0
 [0.170.3]: https://github.com/EmpiricaAI/ecodex/compare/v0.170.2...v0.170.3
 [0.170.2]: https://github.com/EmpiricaAI/ecodex/compare/v0.170.1...v0.170.2
 [0.170.1]: https://github.com/EmpiricaAI/ecodex/compare/v0.170.0...v0.170.1
