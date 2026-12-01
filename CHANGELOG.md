@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.170.3] - 2026-12-01
+
 ### Security
 - **A symlinked `.git` can no longer extend `writable_git` into another repository.** `.git` is writable under that grant, so an agent could replace it with a symlink to another checkout's pointer file, whose back-pointer then satisfied the 0.170.1 containment check and granted writes to that repository's git state (its `hooks/` and `config` too when the target was a `--separate-git-dir` repository). The expansion now requires `.git` to be a regular file. The exposure was in 0.170.1 and 0.170.2, and only affects sessions that turn `writable_git` on.
 
@@ -1206,7 +1208,8 @@ alpha-only above `0.137`, so ecodex ships a clean `0.146.0` on the pinned
 
 Pre-release development. Not yet versioned. The full pre-versioning history is in the git log and on the [build/v1-plugin branch](https://github.com/EmpiricaAI/ecodex/commits/build/v1-plugin).
 
-[Unreleased]: https://github.com/EmpiricaAI/ecodex/compare/v0.170.2...HEAD
+[Unreleased]: https://github.com/EmpiricaAI/ecodex/compare/v0.170.3...HEAD
+[0.170.3]: https://github.com/EmpiricaAI/ecodex/compare/v0.170.2...v0.170.3
 [0.170.2]: https://github.com/EmpiricaAI/ecodex/compare/v0.170.1...v0.170.2
 [0.170.1]: https://github.com/EmpiricaAI/ecodex/compare/v0.170.0...v0.170.1
 [0.170.0]: https://github.com/EmpiricaAI/ecodex/compare/v0.170.0...v0.170.0
