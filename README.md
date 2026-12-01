@@ -30,16 +30,16 @@ Beta. **`main` tracks a stable upstream codex tag**, the one recorded in `codex-
 
 `main` is the canonical branch and carries all active work. Upstream `openai/codex` is tracked through the `upstream` remote; stable upstream tags are merged in periodically. The CLI is daily-driven by the ecodex team.
 
-## What's New in 0.170.2
+## What's New in 0.170.3
 
-- An `openai` entry that only sets `model_catalog_url` loads again
+- A symlinked `.git` can no longer extend `writable_git` into another repository
 
 The detail is in the [CHANGELOG](CHANGELOG.md).
 
 **Earlier releases**
 
+- **0.170.2** — An `openai` entry that only sets `model_catalog_url` loads again
 - **0.170.1** — Empirica hooks re-vendored from core 1.17.17
-- **0.170.0** — Folded ecodex up to upstream codex **rust-v0.170.0** and re-vendored empirica core hooks to **1.17.15**.
 
 ## What's Coming
 
