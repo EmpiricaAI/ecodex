@@ -499,9 +499,7 @@ impl SessionConfiguration {
             // declared at startup. Re-apply them, or a plugin's cross-cwd state
             // (empirica's `~/.empirica`) is unwritable for the rest of the
             // session. Startup does the same in `Session::new`.
-            let permission_profile = if next_configuration.plugin_writable_roots.is_empty() {
-                permission_profile
-            } else {
+            let enriched = (!next_configuration.plugin_writable_roots.is_empty()).then(|| {
                 let file_system = permission_profile
                     .file_system_sandbox_policy()
                     .with_additional_writable_roots(
@@ -513,8 +511,8 @@ impl SessionConfiguration {
                     &file_system,
                     permission_profile.network_sandbox_policy(),
                 )
-            };
-            let snapshot = match updates.active_permission_profile.clone() {
+            });
+            let snapshot_of = |permission_profile| match updates.active_permission_profile.clone() {
                 Some(active) => PermissionProfileSnapshot::active_with_profile_workspace_roots(
                     permission_profile,
                     active,
@@ -522,9 +520,26 @@ impl SessionConfiguration {
                 ),
                 None => PermissionProfileSnapshot::legacy(permission_profile),
             };
-            next_configuration
-                .permission_profile_state
-                .set_permission_profile_snapshot(snapshot)?;
+            // As at startup, a managed requirement that rejects the enriched
+            // profile (read-only only, say) costs the plugins their roots, not
+            // the user their profile.
+            let enriched_applied = enriched.is_some_and(|enriched| {
+                next_configuration
+                    .permission_profile_state
+                    .set_permission_profile_snapshot(snapshot_of(enriched))
+                    .inspect_err(|err| {
+                        tracing::warn!(
+                            "ignoring plugin-declared writable_roots: constraint validation \
+                             rejected enriched profile ({err})"
+                        );
+                    })
+                    .is_ok()
+            });
+            if !enriched_applied {
+                next_configuration
+                    .permission_profile_state
+                    .set_permission_profile_snapshot(snapshot_of(permission_profile))?;
+            }
             if let Some(active_permission_profile) = next_configuration.active_permission_profile()
             {
                 let mut config = (*next_configuration.original_config_do_not_use).clone();

@@ -5148,6 +5148,53 @@ async fn permission_profile_change_keeps_plugin_writable_roots() {
     );
 }
 
+// ecodex: an admin requirement that only allows read-only rejects a profile that
+// gained a plugin's writable root (it classifies as workspace-write). Startup
+// keeps the unenriched profile and warns; a mid-session switch must do the same
+// instead of refusing the user's read-only choice.
+#[tokio::test]
+async fn read_only_requirement_drops_plugin_roots_instead_of_rejecting_the_switch() {
+    let mut session_configuration = make_session_configuration_for_tests().await;
+    let plugin_root =
+        AbsolutePathBuf::from_absolute_path("/srv/ecodex-plugin-state").expect("absolute path");
+    let cwd = session_configuration.legacy_fallback_cwd.clone();
+    session_configuration.plugin_writable_roots = vec![plugin_root.clone()];
+    let constrained =
+        crate::config::Constrained::new(PermissionProfile::read_only(), |candidate| {
+            let mode = codex_config::sandbox_mode_requirement_for_permission_profile(candidate);
+            if mode == codex_config::SandboxModeRequirement::ReadOnly {
+                Ok(())
+            } else {
+                Err(codex_config::ConstraintError::InvalidValue {
+                    field_name: "sandbox_mode",
+                    candidate: format!("{mode:?}"),
+                    allowed: "[ReadOnly]".to_string(),
+                    requirement_source: codex_config::RequirementSource::Unknown,
+                })
+            }
+        })
+        .expect("read-only satisfies the requirement");
+    session_configuration.permission_profile_state =
+        crate::config::PermissionProfileState::from_constrained_legacy(constrained)
+            .expect("constrained state");
+
+    let updated = session_configuration
+        .apply(
+            &SessionSettingsUpdate {
+                permission_profile: Some(PermissionProfile::read_only()),
+                ..Default::default()
+            },
+            &[],
+        )
+        .expect("switching to the one allowed profile applies");
+    assert!(
+        !updated
+            .file_system_sandbox_policy(&[])
+            .can_write_local_path_with_cwd(plugin_root.as_path(), cwd.as_path()),
+        "the requirement keeps the plugin root read-only"
+    );
+}
+
 pub(crate) async fn make_session_configuration_for_tests() -> SessionConfiguration {
     let codex_home = tempfile::tempdir().expect("create temp dir");
     let config = build_test_config(codex_home.path()).await;

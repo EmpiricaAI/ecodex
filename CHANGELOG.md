@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Fixed
+- **A read-only-only requirement no longer blocks switching to read-only when a plugin declares writable roots.** Since 0.170.1, a permission profile chosen mid-session was re-extended with the plugins' roots, which made a read-only profile count as `workspace-write`, so a managed `allowed_sandbox_modes` of read-only refused the switch. As at startup, the plugin roots are now dropped with a warning and the chosen profile applies.
+
 ## [0.172.0] - 2026-12-01
 
 ### Changed
