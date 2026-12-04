@@ -9,8 +9,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ## [Unreleased]
 
 ### Changed
-- **Folded upstream codex 0.174.0** (through 0.173.0) into ecodex. ecodex's additions are carried onto upstream's new shapes; the curated `/model` picks are added to the active provider's catalog.
-- **Empirica core 1.17.21 hooks** are bundled.
+- **Folded upstream codex 0.174.0** (through 0.173.0) into ecodex, with ecodex's additions carried onto upstream's new shapes.
+- **The curated `/model` picks** are added to the session's provider catalog, and no longer to the list of a remote server too old to report its provider, which could not serve their routes. A list refreshed from the provider still replaces them, as before.
+- **Empirica core 1.17.21 hooks** are bundled; run empirica 1.17.21 or later with them. Prompts that ask for work to be carried out ("go ahead", "continue", "release …") are now more often recognised as planned work and ask for a PREFLIGHT.
 
 ### Fixed
 - **A read-only-only requirement no longer blocks switching to read-only when a plugin declares writable roots.** Since 0.170.1, a permission profile chosen mid-session was re-extended with the plugins' roots, which made a read-only profile count as `workspace-write`, so a managed `allowed_sandbox_modes` of read-only refused the switch. As at startup, the plugin roots are now dropped with a warning and the chosen profile applies.

@@ -172,7 +172,7 @@ items:
     confidence: 0.55
     evidence: reviewed
     basis: Counted on 4 December, core ships 29 skills and ecodex bundles 16, and the setup script only scans skills without refreshing them. The same work has been planned since October without starting.
-    falsifier: At the v0.176.0 tag, a skill in the open plugin of the core release bundled there is neither in ecodex's skills directory nor listed with a reason in the setup script.
+    falsifier: At the v0.176.0 tag, a skill in the open plugin of the core release bundled there is neither in ecodex's skills directory nor listed with a reason in the setup script, or the setup script does not refresh the bundled copies from core.
     horizon: "0.176.0"
     steered: true
     status: predicted
