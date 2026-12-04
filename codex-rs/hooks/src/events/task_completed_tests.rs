@@ -106,6 +106,7 @@ fn run_result(exit_code: Option<i32>, stdout: &str) -> HandlerRunResult {
         stdout: stdout.to_string(),
         stderr: String::new(),
         error: None,
+        encrypted_context: Vec::new(),
     }
 }
 
@@ -118,6 +119,7 @@ fn handler(event_name: HookEventName) -> ConfiguredHandler {
         timeout_sec: 2,
         status_message: None,
         additional_context_limit: Default::default(),
+        on_failure: Default::default(),
         source_path: test_path_buf("/tmp/hooks.json").abs().into(),
         source: HookSource::User,
         display_order: 0,

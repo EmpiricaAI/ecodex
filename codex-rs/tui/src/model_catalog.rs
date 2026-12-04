@@ -1,4 +1,4 @@
-//! TUI model and collaboration inventories; refreshing models preserves the server mode catalog.
+//! Cache models by provider within one backend and account. Collaboration modes are shared.
 
 use crate::backend_id::BackendId;
 use codex_protocol::config_types::CollaborationModeMask;
@@ -27,7 +27,10 @@ pub(crate) fn model_display_name(model: &str) -> &str {
 pub(crate) struct ModelCatalog {
     pub(crate) backend: Option<BackendId>,
     pub(crate) provider_write: ProviderWrite,
-    pub(crate) models: Vec<ModelPreset>,
+    // None keeps Cloud and unsupported or unidentified server catalogs unscoped.
+    provider: Option<String>,
+    default_provider: Option<String>,
+    models_by_provider: HashMap<Option<String>, Arc<[ModelPreset]>>,
     pub(crate) collaboration_modes: Vec<CollaborationModeMask>,
 }
 
@@ -35,7 +38,7 @@ impl ModelCatalog {
     /// Construct a catalog from upstream registry presets, prepended with
     /// ecodex's curated picks. Upstream entries with the same `id` win
     /// (so user-extended `models.json` overrides our curated description).
-    pub(crate) fn new(models: Vec<ModelPreset>) -> Self {
+    pub(crate) fn new(models: Vec<ModelPreset>, provider: Option<String>) -> Self {
         // ecodex: fold curated presets in ahead of upstream's, de-duped by id.
         let curated = crate::ecodex_curated_models::curated_presets();
         let upstream_ids: std::collections::HashSet<String> =
@@ -46,11 +49,57 @@ impl ModelCatalog {
             .collect();
         merged.extend(models);
         Self {
+            default_provider: provider.clone(),
+            models_by_provider: HashMap::from([(provider.clone(), merged.into())]),
+            provider,
             backend: None,
             provider_write: ProviderWrite::default(),
-            models: merged,
             collaboration_modes: Vec::new(),
         }
+    }
+
+    pub(crate) fn models(&self) -> &[ModelPreset] {
+        self.models_for(&self.provider)
+    }
+
+    pub(crate) fn models_mut(&mut self) -> &mut [ModelPreset] {
+        self.models_by_provider
+            .get_mut(&self.provider)
+            .map(Arc::make_mut)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn set_models(&mut self, models: Vec<ModelPreset>) {
+        self.models_by_provider
+            .insert(self.provider.clone(), models.into());
+    }
+
+    pub(crate) fn provider(&self) -> Option<&str> {
+        self.provider.as_deref()
+    }
+
+    pub(crate) fn select_provider(&mut self, provider: String) {
+        self.provider = Some(provider);
+    }
+
+    pub(crate) fn is_default_provider(&self) -> bool {
+        self.provider == self.default_provider
+    }
+
+    #[cfg(test)]
+    pub(crate) fn default_models(&self) -> &[ModelPreset] {
+        self.models_for(&self.default_provider)
+    }
+
+    fn models_for(&self, provider: &Option<String>) -> &[ModelPreset] {
+        self.models_by_provider
+            .get(provider)
+            .map(AsRef::as_ref)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn clear_models(&mut self) {
+        self.models_by_provider.clear();
     }
 
     pub(crate) fn for_backend(
@@ -75,11 +124,11 @@ impl ModelCatalog {
     }
 
     pub(crate) fn try_list_models(&self) -> Result<Vec<ModelPreset>, Infallible> {
-        Ok(self.models.clone())
+        Ok(self.models().to_vec())
     }
 
     pub(crate) fn display_name<'a>(&'a self, model: &'a str) -> &'a str {
-        self.models
+        self.models()
             .iter()
             .find(|preset| preset.model == model)
             .map(|preset| preset.display_name.as_str())

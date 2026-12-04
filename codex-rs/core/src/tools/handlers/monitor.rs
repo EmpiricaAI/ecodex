@@ -23,6 +23,7 @@ use crate::tools::context::ToolPayload;
 use crate::tools::context::boxed_tool_output;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
+use codex_code_mode::CodeModeToolResult;
 use codex_protocol::models::FunctionCallOutputPayload;
 use codex_protocol::models::ResponseInputItem;
 use codex_tools::AdditionalProperties;
@@ -57,8 +58,8 @@ impl ToolOutput for MonitorToolOutput {
         }
     }
 
-    fn code_mode_result(&self, _payload: &ToolPayload) -> JsonValue {
-        serde_json::from_str(&self.text).unwrap_or(JsonValue::Null)
+    fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {
+        CodeModeToolResult::from(serde_json::from_str(&self.text).unwrap_or(JsonValue::Null))
     }
 }
 
@@ -79,10 +80,7 @@ impl ToolExecutor<ToolInvocation> for MonitorHandler {
         monitor_tool_spec()
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             let ToolInvocation {
                 session, payload, ..

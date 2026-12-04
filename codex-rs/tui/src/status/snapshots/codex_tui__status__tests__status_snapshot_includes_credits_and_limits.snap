@@ -1,11 +1,8 @@
 ---
 source: tui/src/status/tests.rs
-assertion_line: 1982
 expression: sanitized
 ---
-/status
-
-  ∴ ecodex (v0.1.0)  ·  turtles all the way down
+  >_ OpenAI Codex (v0.0.0)
 
   Visit https://chatgpt.com/settings/usage for up-to-date
   information on rate limits and credits
