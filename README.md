@@ -30,21 +30,19 @@ Beta. **`main` tracks a stable upstream codex tag**, the one recorded in `codex-
 
 `main` is the canonical branch and carries all active work. Upstream `openai/codex` is tracked through the `upstream` remote; stable upstream tags are merged in periodically. The CLI is daily-driven by the ecodex team.
 
-## What's New in 0.172.0
+## What's New in 0.174.0
 
-- Empirica hooks re-vendored from core 1.17.20
-- Closing a session or failing to start one now stops the mesh listener and armed monitors first
-- `workspace_write_git` keeps each extra writable root's own `.git` and `.codex` read-only
-- The `monitor` tool is registered whether or not the turn has an execution environment
-- TaskCompleted now fires on the completion paths upstream 0.172 added
-- Plugin writable roots are re-applied when a permission profile is chosen mid-session
+- Folded upstream codex 0.174.0
+- The curated `/model` picks
+- Empirica core 1.17.21 hooks
+- A read-only-only requirement no longer blocks switching to read-only when a plugin declares writable roots
 
 The detail is in the [CHANGELOG](CHANGELOG.md).
 
 **Earlier releases**
 
+- **0.172.0** — Empirica hooks re-vendored from core 1.17.20
 - **0.170.3** — A symlinked `.git` can no longer extend `writable_git` into another repository
-- **0.170.2** — An `openai` entry that only sets `model_catalog_url` loads again
 
 ## What's Coming
 

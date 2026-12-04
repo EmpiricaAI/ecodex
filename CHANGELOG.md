@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.174.0] - 2026-12-04
+
 ### Changed
 - **Folded upstream codex 0.174.0** (through 0.173.0) into ecodex, with ecodex's additions carried onto upstream's new shapes.
 - **The curated `/model` picks** are added to the session's provider catalog, and no longer to the list of a remote server too old to report its provider, which could not serve their routes. A list refreshed from the provider still replaces them, as before.
@@ -1230,7 +1232,8 @@ alpha-only above `0.137`, so ecodex ships a clean `0.146.0` on the pinned
 
 Pre-release development. Not yet versioned. The full pre-versioning history is in the git log and on the [build/v1-plugin branch](https://github.com/EmpiricaAI/ecodex/commits/build/v1-plugin).
 
-[Unreleased]: https://github.com/EmpiricaAI/ecodex/compare/v0.172.0...HEAD
+[Unreleased]: https://github.com/EmpiricaAI/ecodex/compare/v0.174.0...HEAD
+[0.174.0]: https://github.com/EmpiricaAI/ecodex/compare/v0.174.0...v0.174.0
 [0.172.0]: https://github.com/EmpiricaAI/ecodex/compare/v0.172.0...v0.172.0
 [0.170.3]: https://github.com/EmpiricaAI/ecodex/compare/v0.170.2...v0.170.3
 [0.170.2]: https://github.com/EmpiricaAI/ecodex/compare/v0.170.1...v0.170.2
