@@ -316,7 +316,7 @@ mod tests {
             websocket_connect_timeout_ms: None,
             requires_openai_auth: false,
             supports_websockets: true,
-            supports_openai_builtin_tools: true,
+            supports_openai_builtin_tools: Default::default(),
             supports_standalone_web_search: true,
             capabilities: None,
             project_id: None,

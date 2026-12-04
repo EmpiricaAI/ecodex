@@ -61,7 +61,7 @@ async fn run_request(input: Vec<ResponseItem>) -> Value {
         stream_idle_timeout_ms: Some(5_000),
         requires_openai_auth: false,
         supports_websockets: false,
-        supports_openai_builtin_tools: true,
+        supports_openai_builtin_tools: Default::default(),
     };
 
     let codex_home = match TempDir::new() {

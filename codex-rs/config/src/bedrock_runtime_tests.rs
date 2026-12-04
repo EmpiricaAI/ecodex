@@ -49,9 +49,8 @@ region = "us-west-2"
 
 // Upstream documents overriding the built-in openai provider's catalog URL; the
 // validator allows an `openai` entry that equals the default provider apart from
-// `model_catalog_url`. ecodex's `supports_openai_builtin_tools` deserializes to
-// true when omitted but derives false in `Default`, which made such an entry look
-// like a full override and rejected the config at load.
+// `model_catalog_url`. ecodex's `supports_openai_builtin_tools` once compared
+// unequal to `Default` when omitted, which rejected the config at load.
 #[test]
 fn openai_entry_that_only_sets_model_catalog_url_is_accepted() {
     let config = toml::from_str::<ConfigToml>(

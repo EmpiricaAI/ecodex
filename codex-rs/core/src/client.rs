@@ -1288,7 +1288,7 @@ impl ModelClient {
         // llama.cpp / vLLM servers hard-400 the whole request otherwise).
         let provider_tools = filter_tools_for_provider(
             &prompt.tools,
-            self.state.provider.info().supports_openai_builtin_tools,
+            self.state.provider.info().supports_openai_builtin_tools.0,
         );
         let request_ids = self.state.context_ids.request_ids(self.state.thread_id);
         let mut prefix = Vec::new();

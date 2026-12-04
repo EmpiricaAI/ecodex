@@ -239,8 +239,8 @@ pub struct ModelProviderInfo {
     /// drops the non-`function` tools before serializing the request. Namespaced
     /// MCP tools are dropped too — the empirica mesh stays reachable via the CLI
     /// invoked through the plain `exec_command` function tool.
-    #[serde(default = "default_supports_openai_builtin_tools")]
-    pub supports_openai_builtin_tools: bool,
+    #[serde(default)]
+    pub supports_openai_builtin_tools: OpenAiBuiltinTools,
     /// Whether this provider supports the standalone web-search endpoint.
     #[serde(default)]
     pub supports_standalone_web_search: bool,
@@ -251,11 +251,19 @@ pub struct ModelProviderInfo {
     pub include_internal_metadata: bool,
 }
 
-/// Default for [`ModelProviderInfo::supports_openai_builtin_tools`]: `true`, so
-/// existing providers (and any config that omits the field) keep sending the
-/// full OpenAI tool set unchanged.
-fn default_supports_openai_builtin_tools() -> bool {
-    true
+/// ecodex: [`ModelProviderInfo::supports_openai_builtin_tools`], `true` unless a
+/// provider says otherwise. The type carries its own default so that a provider
+/// built in code from `Default` and one read from a config that omits the key
+/// agree; as a plain `bool` they differed, and every upstream validator or
+/// constructor that relied on `Default` had to be patched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct OpenAiBuiltinTools(pub bool);
+
+impl Default for OpenAiBuiltinTools {
+    fn default() -> Self {
+        Self(true)
+    }
 }
 
 /// AWS SigV4 auth configuration for a model provider.
@@ -353,12 +361,6 @@ impl ModelProviderInfo {
             auth: None,
             aws: None,
             http_headers: None,
-            // ecodex: `supports_openai_builtin_tools` has a serde default of `true` but a
-            // derived `Default` of `false`, so a bedrock entry deserialized from a config
-            // that omits it would never equal `Self::default()`. It is not a
-            // bedrock-tunable field, so compare it at the derived default to avoid a
-            // false reject.
-            supports_openai_builtin_tools: Self::default().supports_openai_builtin_tools,
             ..self.clone()
         };
         if unsupported_fields != Self::default() {
@@ -635,7 +637,7 @@ other non-default provider fields are not supported"
             websocket_connect_timeout_ms: None,
             requires_openai_auth: true,
             supports_websockets: true,
-            supports_openai_builtin_tools: true,
+            supports_openai_builtin_tools: Default::default(),
             supports_standalone_web_search: true,
             capabilities: None,
             project_id: None,
@@ -680,7 +682,7 @@ other non-default provider fields are not supported"
             requires_openai_auth: false,
             supports_websockets: false,
             // Amazon Bedrock fronts OpenAI models — full tool set is supported.
-            supports_openai_builtin_tools: true,
+            supports_openai_builtin_tools: Default::default(),
             supports_standalone_web_search: false,
             capabilities: None,
             project_id: None,
@@ -722,7 +724,7 @@ other non-default provider fields are not supported"
             requires_openai_auth: false,
             supports_websockets: false,
             // GCP fronts OpenAI models through the Responses API; full tool set is supported.
-            supports_openai_builtin_tools: true,
+            supports_openai_builtin_tools: Default::default(),
             supports_standalone_web_search: false,
             project_id: None,
             location: None,
@@ -935,11 +937,6 @@ pub fn merge_gcp_provider_overrides(
     let http_headers = overrides.http_headers.take();
     let project_id = overrides.project_id.take();
     let location = overrides.location.take();
-    // ecodex: `supports_openai_builtin_tools` has a serde default of `true` but
-    // `Default` says otherwise, so a GCP override that omits it would never equal
-    // `ModelProviderInfo::default()`. It is not a GCP-tunable field; compare it at
-    // the derived default, as the Bedrock merge does above.
-    overrides.supports_openai_builtin_tools = ModelProviderInfo::default().supports_openai_builtin_tools;
     if overrides != ModelProviderInfo::default() {
         return Err(format!(
             "model_providers.{GCP_PROVIDER_ID} only supports changing \
@@ -1010,7 +1007,7 @@ pub fn create_oss_provider_with_base_url(base_url: &str, wire_api: WireApi) -> M
         // Local OpenAI-compatible servers (Ollama, LM Studio, llama.cpp, vLLM)
         // accept only `type: "function"` tools and hard-400 the request on any
         // OpenAI built-in tool type. Default the local/oss provider to drop them.
-        supports_openai_builtin_tools: false,
+        supports_openai_builtin_tools: OpenAiBuiltinTools(false),
         supports_standalone_web_search: false,
         capabilities: None,
         project_id: None,

@@ -197,7 +197,7 @@ fn model_provider_from_proto(
         supports_websockets: provider.supports_websockets,
         // Remote-config providers are cloud/OpenAI-compatible; keep the full
         // tool set. Local providers are configured locally, not via this proto.
-        supports_openai_builtin_tools: true,
+        supports_openai_builtin_tools: Default::default(),
         supports_standalone_web_search: provider.supports_standalone_web_search,
         capabilities: provider
             .capabilities
@@ -626,7 +626,7 @@ mod tests {
             websocket_connect_timeout_ms: Some(10_000),
             requires_openai_auth: false,
             supports_websockets: true,
-            supports_openai_builtin_tools: true,
+            supports_openai_builtin_tools: Default::default(),
             supports_standalone_web_search: true,
             gateway_oauth: None,
             aws: None,

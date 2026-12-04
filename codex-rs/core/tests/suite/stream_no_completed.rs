@@ -69,7 +69,7 @@ async fn retries_on_early_close() {
         websocket_connect_timeout_ms: None,
         requires_openai_auth: false,
         supports_websockets: false,
-        supports_openai_builtin_tools: true,
+        supports_openai_builtin_tools: Default::default(),
         supports_standalone_web_search: false,
         capabilities: None,
         project_id: None,
