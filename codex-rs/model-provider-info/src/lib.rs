@@ -361,6 +361,8 @@ impl ModelProviderInfo {
             auth: None,
             aws: None,
             http_headers: None,
+            // ecodex: not a Bedrock-tunable field; accepted and ignored.
+            supports_openai_builtin_tools: Default::default(),
             ..self.clone()
         };
         if unsupported_fields != Self::default() {
@@ -931,6 +933,9 @@ pub fn merge_gcp_provider_overrides(
         .validate_gcp_credential_file()
         .and_then(|()| overrides.validate())
         .map_err(|message| format!("model_providers.{GCP_PROVIDER_ID} {message}"))?;
+    // ecodex: `supports_openai_builtin_tools` is not a GCP-tunable field; accepted
+    // and ignored, as for Bedrock.
+    overrides.supports_openai_builtin_tools = Default::default();
     let base_url = overrides.base_url.take();
     let auth = overrides.auth.take();
     let credential_file = overrides.credential_file.take();

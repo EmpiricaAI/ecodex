@@ -1113,3 +1113,16 @@ fn cyber_access_program_capability_uses_provider_identity_and_explicit_overrides
         }
     }
 }
+
+// ecodex: `supports_openai_builtin_tools` is not a Bedrock- or GCP-tunable
+// field, and both validators have always accepted and ignored it. An existing
+// config that sets it on one of those entries must keep loading.
+#[test]
+fn builtin_tools_flag_on_bedrock_and_gcp_entries_is_ignored() {
+    let entry: ModelProviderInfo = toml::from_str("supports_openai_builtin_tools = false").unwrap();
+    assert_eq!(entry.validate_bedrock_override(), Ok(()));
+    assert_eq!(
+        merge_gcp_provider_overrides(/*built_in*/ None, entry),
+        Ok(())
+    );
+}
