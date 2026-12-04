@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Changed
+- **Folded upstream codex 0.174.0** (through 0.173.0) into ecodex. ecodex's additions are carried onto upstream's new shapes; the curated `/model` picks are added to the active provider's catalog.
+- **Empirica core 1.17.21 hooks** are bundled.
+
 ### Fixed
 - **A read-only-only requirement no longer blocks switching to read-only when a plugin declares writable roots.** Since 0.170.1, a permission profile chosen mid-session was re-extended with the plugins' roots, which made a read-only profile count as `workspace-write`, so a managed `allowed_sandbox_modes` of read-only refused the switch. As at startup, the plugin roots are now dropped with a warning and the chosen profile applies.
 

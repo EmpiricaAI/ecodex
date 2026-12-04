@@ -165,10 +165,23 @@ _COMPLEX_WORK = re.compile(
 # The 1.17.18 word-match: it over-fires on mentions, which only removes the discipline budget (the safe side). Two
 # request-shape rewrites in the 1.17.19 sweep each opened new misses and false positives, so it stays until a matcher is
 # measured on real prompts (goal 5d950388). One narrow exclusion: a file name (plan.md, docs/spec.md); bounded, so linear.
+#: Planned work, measured on real prompts (goal 5d950388, 2026-11-30): 240 sampled from 11,069 distinct prompts on David's
+#: machine, labelled by two independent labellers (agreement 0.95, kappa 0.89), 195 agreed. The word-match alone caught 3
+#: of 66 planned prompts (recall 0.05, precision 0.43). Adding requests to carry out work, by a leading verb that does not
+#: also start small tasks (no fix/add/update/write/make/create) or a go-ahead phrase, scored on the half it was not shaped
+#: on: precision 0.88, recall 0.20, against 0.00 and 0.00; over all agreed prompts 0.68 and 0.32. It flags 10 of 129 prompts
+#: that were not planned work (the word-match: 4), which only asks for a PREFLIGHT, the safe side.
 _PLAN_REQUEST = re.compile(
     r"\b(?:plan|plans|planning|implement|implementation|implementing|spec|specs|specification|decompose|multi-step)\b"
     r"(?![.\w]{0,40}\.(?:md|txt|ya?ml|json)\b)"
-    r"|break this down|how should i approach",
+    r"|break this down|how should i approach"
+    # [^\S\n]* after the boundary (any space but a newline, NBSP included), not \s*: \s also matches newlines, so each
+    # newline of a blank run started a scan across the rest of it (16,000 newlines took 30 s, the hook's timeout; 1.17.21
+    # sweep). The last newline is the boundary.
+    r"|(?:^|[.!?\n][^\S\n]*)(?:ok(?:ay)?[, ]+|yes[, ]+|great[, ]+|please[^\S\n]+|now[^\S\n]+|then[^\S\n]+|let'?s[^\S\n]+)*"
+    r"(?:build|refactor|ship|release|publish|migrate|wire|set up|rework|rewrite|port|"
+    r"continue|proceed|go (?:ahead|on)|carry on|work on|do (?:the|all)|start (?:on|with)|tackle|finish)\b"
+    r"|\bgo ahead\b|\bnext goals?\b",
     re.IGNORECASE,
 )
 

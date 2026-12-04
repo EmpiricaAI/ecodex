@@ -78,91 +78,73 @@ def get_ai_id() -> str:
     return "claude-code"
 
 
-def get_open_counts(db: SessionDatabase, session_id: str, project_id: str | None = None) -> dict:
+def statusline_count_scope(project_path: str | None) -> str:
+    """'practice' (default) or 'practitioner', from the practice's .empirica/project.yaml `statusline.counts` (goal 4f71e98b,
+    David 2026-11-30: in a shared practice search sees the whole practice; the statusline may count only one's own)."""
+    if not project_path:
+        return "practice"
+    try:
+        import yaml
+
+        data = yaml.safe_load((Path(project_path) / ".empirica" / "project.yaml").read_text(encoding="utf-8")) or {}
+        value = ((data.get("statusline") or {}) if isinstance(data, dict) else {}).get("counts")
+    except Exception:
+        return "practice"
+    return "practitioner" if str(value).strip().lower() == "practitioner" else "practice"
+
+
+def count_label(counts: dict, key: str) -> str:
+    """A count as shown: '?' when its query failed (get_open_counts lists it under 'unreadable'), else the number."""
+    return "?" if key in (counts.get("unreadable") or ()) else str(counts.get(key, 0))
+
+
+def get_open_counts(
+    db: SessionDatabase, session_id: str, project_id: str | None = None, practitioner_id: str | None = None
+) -> dict:
     """
-    Get counts of open goals and unknowns for a specific project.
+    Get counts of open goals, unknowns and assumptions: the project's, or (practitioner_id given) only those logged in that
+    practitioner's own sessions, the 'mine' view of a shared practice (goal 4f71e98b).
 
     Goals and unknowns are project-scoped to prevent cross-project data leakage.
     Goal-linked unknowns indicate blockers that need resolution.
 
-    Args:
-        db: Database connection
-        session_id: Current session ID
-        project_id: Project ID to filter by (required for accurate counts)
-
     Returns:
         {
-            'open_goals': int,           # Goals not completed and not abandoned (project-scoped)
-            'open_unknowns': int,        # Unknowns not yet resolved (project-scoped)
+            'open_goals': int,           # Goals not completed and not abandoned
+            'open_unknowns': int,        # Unknowns not yet resolved
             'goal_linked_unknowns': int, # Unresolved unknowns linked to goals (blockers)
+            'open_assumptions': int,     # Assumptions still unverified
             'completion': float,         # Latest completion vector (0.0-1.0)
         }
     """
     cursor = db.conn.cursor()
-
-    # Count open goals for THIS PROJECT (project-scoped, not session-scoped)
-    # Use is_completed (source of truth) not status column (can be inconsistent) - except that an ABANDONED goal is dead, not
-    # open: it has is_completed = 0 and counted forever, so a triage that abandoned 14 goals left G unchanged.
+    where, params = [], []
     if project_id:
-        cursor.execute(
-            """
-            SELECT COUNT(*)
-            FROM goals
-            WHERE is_completed = 0 AND COALESCE(status, '') != 'abandoned' AND project_id = ?
-        """,
-            (project_id,),
-        )
-    else:
-        cursor.execute("""
-            SELECT COUNT(*)
-            FROM goals
-            WHERE is_completed = 0 AND COALESCE(status, '') != 'abandoned'
-        """)
-    open_goals = cursor.fetchone()[0] or 0
+        where.append("project_id = ?")
+        params.append(project_id)
+    if practitioner_id:
+        where.append("session_id IN (SELECT session_id FROM sessions WHERE practitioner_id = ?)")
+        params.append(practitioner_id)
+    scope = "".join(f" AND {w}" for w in where)
 
-    # Count unresolved unknowns for THIS PROJECT
-    # Use project_unknowns directly (has project_id column) - no session JOIN needed
-    if project_id:
-        cursor.execute(
-            """
-            SELECT COUNT(*)
-            FROM project_unknowns
-            WHERE is_resolved = 0 AND project_id = ?
-        """,
-            (project_id,),
-        )
-    else:
-        cursor.execute("""
-            SELECT COUNT(*)
-            FROM project_unknowns
-            WHERE is_resolved = 0
-        """)
-    open_unknowns = cursor.fetchone()[0] or 0
+    unreadable: list[str] = []
 
-    # Count goal-linked unresolved unknowns (blockers) for THIS PROJECT
-    if project_id:
-        cursor.execute(
-            """
-            SELECT COUNT(*)
-            FROM project_unknowns
-            WHERE is_resolved = 0 AND goal_id IS NOT NULL AND project_id = ?
-        """,
-            (project_id,),
-        )
-    else:
-        cursor.execute("""
-            SELECT COUNT(*)
-            FROM project_unknowns
-            WHERE is_resolved = 0 AND goal_id IS NOT NULL
-        """)
-    goal_linked_unknowns = cursor.fetchone()[0] or 0
+    def count(name: str, sql: str) -> int:
+        try:
+            return cursor.execute(sql + scope, params).fetchone()[0] or 0
+        except Exception:  # e.g. a store without the practitioner column yet: count nothing, never another scope
+            unreadable.append(name)  # and say so: a failed count shown as 0 reads as a clean practice (1.17.21 B5)
+            return 0
 
-    # Unresolved assumptions (status 'unverified'), project-scoped like the goals and unknowns above
-    if project_id:
-        cursor.execute("SELECT COUNT(*) FROM assumptions WHERE status = 'unverified' AND project_id = ?", (project_id,))
-    else:
-        cursor.execute("SELECT COUNT(*) FROM assumptions WHERE status = 'unverified'")
-    open_assumptions = cursor.fetchone()[0] or 0
+    # is_completed is the source of truth; an ABANDONED goal is dead, not open (a triage that abandoned 14 left G unchanged)
+    open_goals = count(
+        "open_goals", "SELECT COUNT(*) FROM goals WHERE is_completed = 0 AND COALESCE(status, '') != 'abandoned'"
+    )
+    open_unknowns = count("open_unknowns", "SELECT COUNT(*) FROM project_unknowns WHERE is_resolved = 0")
+    goal_linked_unknowns = count(
+        "goal_linked_unknowns", "SELECT COUNT(*) FROM project_unknowns WHERE is_resolved = 0 AND goal_id IS NOT NULL"
+    )
+    open_assumptions = count("open_assumptions", "SELECT COUNT(*) FROM assumptions WHERE status = 'unverified'")
 
     # Get completion from latest vector state
     cursor.execute(
@@ -183,6 +165,7 @@ def get_open_counts(db: SessionDatabase, session_id: str, project_id: str | None
         "open_unknowns": open_unknowns,
         "goal_linked_unknowns": goal_linked_unknowns,
         "open_assumptions": open_assumptions,
+        "unreadable": unreadable,
         "completion": completion,
     }
 
@@ -449,11 +432,13 @@ def format_open_counts(open_counts: dict | None) -> str:
 
     # Format: ❓total/blockers (e.g., ❓119/70 means 119 unresolved, 70 blocking goals)
     if goal_linked > 0 and goal_linked != unknowns:
-        unknown_str = f"❓{unknowns}/{goal_linked}"
+        unknown_str = (
+            f"❓{count_label(open_counts, 'open_unknowns')}/{count_label(open_counts, 'goal_linked_unknowns')}"
+        )
     else:
-        unknown_str = f"❓{unknowns}"
+        unknown_str = f"❓{count_label(open_counts, 'open_unknowns')}"
 
-    return f"{goal_color}🎯{goals}{Colors.RESET} {unknown_color}{unknown_str}{Colors.RESET}"
+    return f"{goal_color}🎯{count_label(open_counts, 'open_goals')}{Colors.RESET} {unknown_color}{unknown_str}{Colors.RESET}"
 
 
 def format_goal_progress(goal: dict, max_name_len: int = 12) -> str:
@@ -1462,8 +1447,8 @@ def _format_statusline_compact(label, phase, vectors, gate_decision, open_counts
     f_n, d_n = artifacts.get("findings", 0), artifacts.get("decisions", 0)
     artifact_color = Colors.GREEN if (f_n or d_n) else Colors.GRAY
     parts.append(
-        f"{Colors.WHITE}G{counts.get('open_goals', 0)} U{counts.get('open_unknowns', 0)} "
-        f"A{counts.get('open_assumptions', 0)}{Colors.RESET} {artifact_color}F{f_n}/D{d_n}{Colors.RESET}"
+        f"{Colors.WHITE}G{count_label(counts, 'open_goals')} U{count_label(counts, 'open_unknowns')} "
+        f"A{count_label(counts, 'open_assumptions')}{Colors.RESET} {artifact_color}F{f_n}/D{d_n}{Colors.RESET}"
     )
 
     rating = learning_rating(post_test.get("score"), post_test.get("coverage"))
@@ -1630,6 +1615,7 @@ def build_statusline_data(
             "open": open_counts.get("open_unknowns", 0) if open_counts else 0,
             "blockers": open_counts.get("goal_linked_unknowns", 0) if open_counts else 0,
         },
+        "unreadable_counts": list(open_counts.get("unreadable") or []) if open_counts else [],
         "gate": {
             "decision": gate_decision,
         },
@@ -1852,7 +1838,12 @@ def main():
 
         deltas = get_vector_deltas(db, transaction_session_id or session_id)
         goal = get_active_goal(db, session_id)
-        open_counts = get_open_counts(db, session_id, project_id=project_id)
+        practitioner = (
+            _resolve_claude_session_id(stdin_claude_session_id)
+            if statusline_count_scope(project_path) == "practitioner"
+            else None
+        )
+        open_counts = get_open_counts(db, session_id, project_id=project_id, practitioner_id=practitioner)
         artifacts = post_test = None
         if mode == "compact":
             # Only the compact line shows these, so only it pays for the three small queries.

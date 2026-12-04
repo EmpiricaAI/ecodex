@@ -388,6 +388,16 @@ def _lookup_project_id_by_trajectory(project_root: str | Path | None) -> str | N
     if not project_root:
         return None
     try:
+        from empirica.utils.yaml_cache import shared_seat
+
+        applies, own = shared_seat(project_root)
+        if applies:
+            # A shared practice (goal c4714d29): this path's workspace.db row may still be another member's id, so the
+            # answer is this clone's own copy, or nothing before it has one.
+            return own
+    except Exception:
+        pass
+    try:
         import sqlite3
 
         ws_db = Path.home() / ".empirica" / "workspace" / "workspace.db"
@@ -434,7 +444,11 @@ def _resolve_canonical_project_id_for_root(project_root: str | Path | None) -> s
 
         project_yaml = Path(project_root) / ".empirica" / "project.yaml"
         if project_yaml.exists():
+            from empirica.utils.yaml_cache import with_person_overlay
+
             cfg = yaml.safe_load(project_yaml.read_text()) or {}
+            # This clone's own copy in a shared repo (goal c4714d29): never pin a member's session to another's copy.
+            cfg = with_person_overlay(cfg, project_yaml.parent) if isinstance(cfg, dict) else {}
             pid = (cfg.get("project_id") or "").strip()
             if _PROJECT_ID_UUID_RE.match(pid):
                 return pid
@@ -580,6 +594,10 @@ def _heal_project_yaml_project_id_at_init(project_root: str | None) -> None:
         if not project_yaml.exists():
             return
         cfg = yaml.safe_load(project_yaml.read_text()) or {}
+        from empirica.utils.yaml_cache import is_shared_repo
+
+        if is_shared_repo(cfg):
+            return  # the top-level id may be another member's; each clone records its own copy (goal c4714d29)
         current = cfg.get("project_id", "") or ""
         if _PROJECT_ID_UUID_RE.match(current):
             return  # already UUID-shaped — nothing to do
@@ -620,6 +638,17 @@ def _heal_session_project_id_at_init(session_id: str, project_root: str | None) 
     """
     if not session_id or not project_root:
         return None
+    try:
+        from empirica.utils.yaml_cache import shared_seat
+
+        if shared_seat(project_root)[0]:
+            # A shared practice: the row names this clone's own copy, or nothing before it has one (goal c4714d29).
+            from empirica.cli.command_handlers._workflow_shared import correct_session_binding
+
+            correct_session_binding(session_id)
+            return None
+    except Exception:
+        pass
     try:
         expected_project_id = _lookup_project_id_by_trajectory(project_root)
         if not expected_project_id:
