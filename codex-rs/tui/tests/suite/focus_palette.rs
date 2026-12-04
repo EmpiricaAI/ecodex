@@ -53,7 +53,8 @@ fn startup_finishes_when_launcher_restores_blocking_input() -> Result<()> {
         return Err(std::io::Error::last_os_error().into());
     }
     terminal.write_input(b"\x1b[1;1R")?;
-    while !terminal.screen_contains("OpenAI Codex") {
+    // ecodex brands the session header; upstream looks for "OpenAI Codex".
+    while !terminal.screen_contains("ecodex (v") {
         terminal.ensure_running()?;
         ensure!(Instant::now() < deadline, "startup hung on blocking input");
         terminal.read_output(Duration::from_millis(/*millis*/ 50))?;
