@@ -40,7 +40,12 @@ impl ModelCatalog {
     /// (so user-extended `models.json` overrides our curated description).
     pub(crate) fn new(models: Vec<ModelPreset>, provider: Option<String>) -> Self {
         // ecodex: fold curated presets in ahead of upstream's, de-duped by id.
-        let curated = crate::ecodex_curated_models::curated_presets();
+        // Only for a known provider: with none, the list is an older remote
+        // server's own, and it cannot serve ecodex's curated routes.
+        let curated = match provider {
+            Some(_) => crate::ecodex_curated_models::curated_presets(),
+            None => Vec::new(),
+        };
         let upstream_ids: std::collections::HashSet<String> =
             models.iter().map(|m| m.id.clone()).collect();
         let mut merged: Vec<ModelPreset> = curated

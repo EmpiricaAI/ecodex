@@ -100,6 +100,10 @@ jobs:
           # The whole codex-protocol suite (seconds): ecodex wraps upstream's
           # sandbox policy builders, so upstream's own tests there guard the weave.
           cargo nextest run -p codex-protocol
+          # And the provider and config suites: ecodex adds a field to upstream's
+          # provider type, and a new upstream constructor of that type once
+          # disagreed with it where no filtered step looked.
+          cargo nextest run -p codex-config -p codex-model-provider-info -p codex-model-provider
 
       # Informational until triaged (David, 2026-10-29): it runs and its
       # failures show in the run, but it does not fail the workflow. On

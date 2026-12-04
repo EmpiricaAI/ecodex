@@ -1,6 +1,5 @@
 ---
 source: tui/src/chatwidget/tests/status_and_layout.rs
-assertion_line: 5083
 expression: rendered
 ---
 • Blocked by hook · PreToolUse
@@ -9,6 +8,6 @@ expression: rendered
 • Hook failed · PostToolUse
   └ hook exited with code 7
 
-• Blocked by hook
+• Blocked by hook · PreToolUse
   └ hook exited with code 7
   └ PreToolUse hook failed. This hook is configured to block continuation on failure.
