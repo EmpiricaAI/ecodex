@@ -51,10 +51,9 @@ ecodex's own forecast, made in 0.167.1 from its open work and its known weak spo
 | Direction | Confidence | Why we expect it | What would change our mind |
 |---|---|---|---|
 | **The prompt teaches what the gate enforces**: By 0.176.0, ecodex's system prompt describes the discipline mode its Sentinel enforces, carried goals declared at PREFLIGHT, and due dates on open items. | 70% (reviewed, planned) | Read on 4 December, the prompt mentions none of the three while the bundled Sentinel implements discipline mode. | The prompt file at the v0.176.0 tag lacks any one of discipline mode, goal ids declared at PREFLIGHT, or due dates. |
-| **Upstream codex 0.174 with the pending fixes**: Within seven days of upstream codex tagging 0.174.0, ecodex releases 0.174.0, carrying the fix that lets a read-only requirement and plugin writable roots coexist, with Empirica core 1.17.21 or later bundled. | 55% (inferred, planned) | Measured, upstream tagged 0.173.0 on 2 December and 0.174.0 on 4 December, 569 commits after 0.172.0, and 0.172.0 reached ecodex about a week and a half after upstream's tag. How long this fold takes is inferred; earlier timing bets of this kind were missed. | At 2026-12-11 02:05 UTC there is no v0.174.0 release of ecodex on GitHub, or that release lacks the fix or bundles a core older than 1.17.21. |
 | **Core's skills arrive by script, not by hand**: By 0.176.0, every skill that Empirica core's open plugin ships is either bundled by ecodex or listed in the setup script with the reason it is left out, and the script refreshes the bundled copies. | 55% (reviewed, planned) | Counted on 4 December, core ships 29 skills and ecodex bundles 16, and the setup script only scans skills without refreshing them. The same work has been planned since October without starting. | At the v0.176.0 tag, a skill in the open plugin of the core release bundled there is neither in ecodex's skills directory nor listed with a reason in the setup script, or the setup script does not refresh the bundled copies from core. |
 
-Forecast record: 5 shipped (1 of them not on the plan when predicted), 4 dropped, 0 retracted, 0 superseded so far.
+Forecast record: 6 shipped (1 of them not on the plan when predicted), 4 dropped, 0 retracted, 0 superseded so far.
 
 ## What ecodex adds on top of codex
 

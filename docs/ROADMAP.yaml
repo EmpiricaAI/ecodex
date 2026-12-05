@@ -164,7 +164,9 @@ items:
     falsifier: At 2026-12-11 02:05 UTC there is no v0.174.0 release of ecodex on GitHub, or that release lacks the fix or bundles a core older than 1.17.21.
     horizon: "0.174.0"
     steered: true
-    status: predicted
+    status: shipped
+    resolved_in: "0.174.0"
+    reason: Graded at 0.174.0. ecodex released it on 4 December, the day upstream tagged 0.174.0, with the read-only fix in the tag and Empirica core 1.17.21 bundled.
 
   - id: skill-parity
     title: Core's skills arrive by script, not by hand
