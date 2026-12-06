@@ -6542,6 +6542,64 @@ async fn t78_swap_model_client_to_provider_invalidates_startup_prewarm() {
     );
 }
 
+/// ecodex: a mid-session provider swap rebuilds the `ModelClient`; the
+/// session-scoped context it was built with (rollout budget, executed-tool
+/// recording, event sender, cache key, cyber-access requirement) must carry
+/// over. A thread that requires an explicit cyber-access program is the
+/// observable case: after the swap the requirement used to read as unset.
+#[tokio::test]
+async fn provider_swap_keeps_the_threads_required_cyber_access_programs() {
+    let (sess, _tc) = make_session_and_context().await;
+    let required = std::sync::Arc::new(crate::cyber_access_program::RequiredCyberAccessPrograms {
+        allowed: Vec::new(),
+    });
+    let with_requirement = (*sess.services.model_client.load_full())
+        .clone()
+        .with_session_context(
+            crate::PromptCacheKey::default(),
+            /*session_id_override*/ None,
+            async_channel::bounded(1).0,
+            &codex_extension_api::ExtensionData::new("swap-test"),
+            crate::cyber_access_program::ApiKeyCyberAccessPrograms::Enabled,
+            Some(required),
+        );
+    assert!(
+        with_requirement
+            .validate_required_cyber_access_program(/*programs*/ None)
+            .is_err(),
+        "test setup invariant: the requirement is enforced before the swap"
+    );
+    sess.services
+        .model_client
+        .store(std::sync::Arc::new(with_requirement));
+
+    let (provider, config, session_source) = {
+        let state = sess.state.lock().await;
+        (
+            state.session_configuration.provider.clone(),
+            std::sync::Arc::clone(&state.session_configuration.original_config_do_not_use),
+            state.session_configuration.session_source.clone(),
+        )
+    };
+    sess.swap_model_client_to_provider(crate::session::ProviderSwapPlan {
+        new_provider_name: provider.info().name.clone(),
+        new_provider: provider.info().clone(),
+        config,
+        session_source,
+        originator: "test_originator".to_string(),
+    })
+    .await;
+
+    assert!(
+        sess.services
+            .model_client
+            .load()
+            .validate_required_cyber_access_program(/*programs*/ None)
+            .is_err(),
+        "the swapped client must still enforce the thread's required cyber access programs"
+    );
+}
+
 #[tokio::test]
 async fn permission_profile_updates_apply_to_next_turn_environment() {
     for apply_on_turn_start in [false, true] {

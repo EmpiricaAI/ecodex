@@ -132,7 +132,6 @@ use codex_protocol::items::EnteredReviewModeItem;
 use codex_protocol::items::ModelInvocationContext;
 use codex_protocol::items::TurnItem;
 use codex_protocol::items::UserMessageItem;
-use codex_protocol::models::ResponseInputItem;
 use codex_protocol::models::ActivePermissionProfile;
 use codex_protocol::models::AdditionalPermissionProfile;
 use codex_protocol::models::BaseInstructions;
@@ -144,6 +143,7 @@ use codex_protocol::models::ContentItemNamespace;
 use codex_protocol::models::ImageReference;
 use codex_protocol::models::InternalChatMessageMetadataPassthrough;
 use codex_protocol::models::PermissionProfile;
+use codex_protocol::models::ResponseInputItem;
 use codex_protocol::models::SandboxEnforcement;
 use codex_protocol::openai_models::CatalogModel;
 use codex_protocol::openai_models::ModelInfo;
@@ -2524,7 +2524,10 @@ impl Session {
                 .extensions
                 .model_request_contributors()
                 .to_vec(),
-        );
+        )
+        // ecodex: keep the session-scoped context (budget, recorder, event
+        // sender, cache key, cyber-access requirement) the first client had.
+        .inheriting_session_context(&self.services.model_client.load());
         // The new client starts at window_generation 0 (fresh WebSocket
         // session generation for the new provider). Old turn-scoped
         // sessions kept their snapshot via Arc, so existing in-flight work
@@ -4482,7 +4485,11 @@ impl Session {
         model_info: &ModelInfo,
         items: &[ResponseItem],
     ) {
-        let items = items.iter().cloned().map(ResponseItemEnvelope::new).collect();
+        let items = items
+            .iter()
+            .cloned()
+            .map(ResponseItemEnvelope::new)
+            .collect();
         let (items, image_preparations) = self
             .prepare_conversation_items_for_history(turn_context, model_info, items)
             .await;

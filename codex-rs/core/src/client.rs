@@ -1532,6 +1532,28 @@ impl ModelClient {
             .unwrap_or_default()
     }
 
+    /// ecodex: a client built for a new provider mid-session starts with none of
+    /// the session-scoped context `Session::new` gives the first one. Carry it
+    /// over from `previous` instead of rebuilding it: the rollout budget, the
+    /// executed-tool recorder, the event sender and cache-key policy, the
+    /// response headers and attribution, and the thread's cyber-access
+    /// requirement, which fails closed because it belongs to the thread, not to
+    /// a provider. Everything provider-bound stays as `ModelClient::new` set it.
+    pub(crate) fn inheriting_session_context(mut self, previous: &ModelClient) -> Self {
+        self.quote_guardian_replies = previous.quote_guardian_replies;
+        self.usage_attribution_policy = previous.usage_attribution_policy;
+        self.prompt_cache_key_policy = previous.prompt_cache_key_policy.clone();
+        self.session_id_override = previous.session_id_override.clone();
+        self.codex_responses_headers = previous.codex_responses_headers.clone();
+        self.event_sender = previous.event_sender.clone();
+        self.restored_history = previous.restored_history;
+        self.budget_policy = previous.budget_policy.clone();
+        self.executed_tool_calls = previous.executed_tool_calls.clone();
+        self.api_key_cyber_access_programs = previous.api_key_cyber_access_programs;
+        self.required_cyber_access_programs = previous.required_cyber_access_programs.clone();
+        self
+    }
+
     pub(crate) fn with_guardian_reply_rendering(mut self, enabled: bool) -> Self {
         self.quote_guardian_replies =
             enabled && crate::guardian::is_basic_session_source(&self.state.session_source);

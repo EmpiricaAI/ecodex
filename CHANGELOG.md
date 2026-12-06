@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Fixed
+- **Switching provider mid-session keeps the session's context.** The client built for the new provider started without the rollout budget, the executed-tool recorder, the event sender, the prompt-cache key and response headers, and the thread's required cyber-access programs, so budget checks and tool-call recording stopped after the switch and a required cyber-access program was no longer enforced. All of it now carries over from the first client. A thread with a required cyber-access program keeps requiring it after a switch, so on such a thread a provider that sends none will be refused, as the first one would have been.
+
 ## [0.174.0] - 2026-12-04
 
 ### Changed
