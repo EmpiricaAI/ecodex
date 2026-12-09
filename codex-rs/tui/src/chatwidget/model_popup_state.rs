@@ -122,7 +122,12 @@ impl ChatWidget {
         let Ok(presets) = result else {
             return false;
         };
-        if presets.is_empty() || self.model_catalog.models() == presets {
+        if presets.is_empty() {
+            return false;
+        }
+        // ecodex: keep the curated picks when the session's own provider refreshes.
+        let presets = self.model_catalog.refreshed_models(presets);
+        if self.model_catalog.models() == presets {
             return false;
         }
         Arc::make_mut(&mut self.model_catalog).set_models(presets);

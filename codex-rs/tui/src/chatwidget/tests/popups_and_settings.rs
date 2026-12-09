@@ -3800,6 +3800,7 @@ async fn model_picker_refresh_preserves_highlight() {
             preset.display_name = "Shared display name".to_string();
         }
         set_test_model_catalog(&mut chat, presets.clone());
+        use_unscoped_test_model_catalog(&mut chat);
         chat.open_model_popup();
         chat.handle_key_event(KeyEvent::from(KeyCode::Down));
         if reasoning_submenu {
@@ -3916,6 +3917,7 @@ async fn model_picker_refresh_dismisses_empty_choices() {
         [(false, false), (true, false), (false, true), (true, true)]
     {
         let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
+        use_unscoped_test_model_catalog(&mut chat);
         chat.thread_id = Some(ThreadId::new());
         let mut preset = get_available_model(&chat, "gpt-5.5");
         chat.open_model_popup();

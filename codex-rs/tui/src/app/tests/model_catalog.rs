@@ -86,6 +86,7 @@ async fn model_picker_refresh_updates_app_catalog_from_app_server() -> Result<()
     app.chat_widget.handle_thread_session(session.clone());
     app.chat_widget
         .set_feature_enabled(Feature::FastMode, /*enabled*/ true);
+    crate::chatwidget::tests::use_unscoped_test_model_catalog(&mut app.chat_widget);
     app.chat_widget.open_model_popup();
     let request_id = std::iter::from_fn(|| rx.try_recv().ok())
         .find_map(|event| match event {

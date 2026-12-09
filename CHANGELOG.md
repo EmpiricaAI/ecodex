@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 - **One advisory is accepted for now:** `aws-smithy-json` (a denial of service from a hostile AWS JSON response, in Bedrock credential handling). Its fix needs a newer `aws-config`, which conflicts with a pinned `rand` patch today.
 
 ### Fixed
+- **The curated `/model` picks stay in the picker when the session's provider refreshes its list.** They were added once at startup, and a refresh replaced the list with the provider's own, so the picks disappeared the first time the picker loaded models. A list for another provider is still that provider's own.
 - **Switching provider mid-session keeps the session's context.** The client built for the new provider started without the rollout budget, the executed-tool recorder, the event sender, the prompt-cache key and response headers, and the thread's required cyber-access programs, so budget checks and tool-call recording stopped after the switch and a required cyber-access program was no longer enforced. All of it now carries over from the first client. A thread with a required cyber-access program keeps requiring it after a switch, so on such a thread a provider that sends none will be refused, as the first one would have been.
 
 ## [0.174.0] - 2026-12-04

@@ -88,6 +88,51 @@ async fn model_picker_restores_provider_models_and_ignores_late_replies() {
     assert!(chat.model_catalog.models().is_empty());
 }
 
+// ecodex: the curated picks are added to the session's own provider catalog when
+// it is built. A refresh from the provider replaced the list and dropped them.
+#[tokio::test]
+async fn refreshing_the_default_providers_models_keeps_the_curated_picks() {
+    let (mut chat, _events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    let preset = get_available_model(&chat, "gpt-5.5");
+    chat.model_catalog = Arc::new(ModelCatalog::new(
+        vec![preset.clone()],
+        Some("openai".to_string()),
+    ));
+    let curated_ids: Vec<String> = crate::ecodex_curated_models::curated_presets()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert!(!curated_ids.is_empty());
+    assert!(
+        curated_ids
+            .iter()
+            .all(|id| chat.model_catalog.models().iter().any(|m| &m.id == id)),
+        "test setup invariant: the new catalog carries the curated picks"
+    );
+
+    let mut refreshed = preset.clone();
+    refreshed.display_name = "Refreshed from the provider".to_string();
+    chat.thread_id = Some(ThreadId::new());
+    chat.open_model_popup();
+    let request_id = chat.model_popup_request_id.unwrap();
+    assert!(chat.on_models_loaded(request_id, Ok(vec![refreshed])));
+
+    let models = chat.model_catalog.models();
+    assert!(
+        models
+            .iter()
+            .any(|m| m.display_name == "Refreshed from the provider"),
+        "the provider's own entry is shown"
+    );
+    assert!(
+        curated_ids
+            .iter()
+            .filter(|id| **id != preset.id)
+            .all(|id| models.iter().any(|m| &m.id == id)),
+        "the curated picks survive the refresh"
+    );
+}
+
 #[tokio::test]
 async fn legacy_remote_picker_keeps_the_server_catalog_unscoped() {
     let (mut chat, _events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;

@@ -330,6 +330,13 @@ pub(crate) fn set_chatgpt_auth(chat: &mut ChatWidget) {
     chat.model_catalog = test_model_catalog(&chat.config);
 }
 
+/// ecodex: upstream's refresh tests assert that a refreshed list is the whole
+/// picker. ecodex keeps its curated picks beside the session provider's own list
+/// (covered by its own test), so those upstream tests switch that off.
+pub(crate) fn use_unscoped_test_model_catalog(chat: &mut ChatWidget) {
+    Arc::make_mut(&mut chat.model_catalog).keep_curated_on_refresh = false;
+}
+
 pub(crate) fn set_test_model_catalog(chat: &mut ChatWidget, models: Vec<ModelPreset>) {
     chat.model_catalog = Arc::new(ModelCatalog::new(
         models,

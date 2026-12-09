@@ -32,6 +32,10 @@ pub(crate) struct ModelCatalog {
     default_provider: Option<String>,
     models_by_provider: HashMap<Option<String>, Arc<[ModelPreset]>>,
     pub(crate) collaboration_modes: Vec<CollaborationModeMask>,
+    /// ecodex: whether a refresh of the session provider's list keeps the curated
+    /// picks. On except in upstream's refresh tests, which assume the refreshed
+    /// list is the whole picker.
+    pub(crate) keep_curated_on_refresh: bool,
 }
 
 impl ModelCatalog {
@@ -39,20 +43,7 @@ impl ModelCatalog {
     /// ecodex's curated picks. Upstream entries with the same `id` win
     /// (so user-extended `models.json` overrides our curated description).
     pub(crate) fn new(models: Vec<ModelPreset>, provider: Option<String>) -> Self {
-        // ecodex: fold curated presets in ahead of upstream's, de-duped by id.
-        // Only for a known provider: with none, the list is an older remote
-        // server's own, and it cannot serve ecodex's curated routes.
-        let curated = match provider {
-            Some(_) => crate::ecodex_curated_models::curated_presets(),
-            None => Vec::new(),
-        };
-        let upstream_ids: std::collections::HashSet<String> =
-            models.iter().map(|m| m.id.clone()).collect();
-        let mut merged: Vec<ModelPreset> = curated
-            .into_iter()
-            .filter(|c| !upstream_ids.contains(&c.id))
-            .collect();
-        merged.extend(models);
+        let merged = Self::with_curated_picks(&provider, models);
         Self {
             default_provider: provider.clone(),
             models_by_provider: HashMap::from([(provider.clone(), merged.into())]),
@@ -60,6 +51,36 @@ impl ModelCatalog {
             backend: None,
             provider_write: ProviderWrite::default(),
             collaboration_modes: Vec::new(),
+            keep_curated_on_refresh: true,
+        }
+    }
+
+    /// ecodex: `models` with the curated picks in ahead of them, de-duped by id.
+    /// Only for a known provider: with none, the list is an older remote
+    /// server's own, and it cannot serve ecodex's curated routes.
+    fn with_curated_picks(provider: &Option<String>, models: Vec<ModelPreset>) -> Vec<ModelPreset> {
+        let curated = match provider {
+            Some(_) => crate::ecodex_curated_models::curated_presets(),
+            None => Vec::new(),
+        };
+        let listed: std::collections::HashSet<String> =
+            models.iter().map(|m| m.id.clone()).collect();
+        let mut merged: Vec<ModelPreset> = curated
+            .into_iter()
+            .filter(|c| !listed.contains(&c.id))
+            .collect();
+        merged.extend(models);
+        merged
+    }
+
+    /// ecodex: a list refreshed from the session's own provider keeps the curated
+    /// picks, as the catalog built at startup has them. A list for any other
+    /// provider is that provider's own, as upstream scopes the picker.
+    pub(crate) fn refreshed_models(&self, models: Vec<ModelPreset>) -> Vec<ModelPreset> {
+        if self.keep_curated_on_refresh && self.is_default_provider() {
+            Self::with_curated_picks(&self.provider, models)
+        } else {
+            models
         }
     }
 
