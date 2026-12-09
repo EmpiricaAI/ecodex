@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Security
+- **Dependency fixes for advisories published since 0.174.0.** `serde_json` 1.0.157 (three advisories, one a stack overflow on untrusted JSON), `tar` 0.4.46 (a PAX header desynchronisation), and `cmov` 0.5.4 (wrong results on 64-bit ARM, reached through plugin zip handling). Upstream codex's 0.175.0 still carries the older versions.
+- **One advisory is accepted for now:** `aws-smithy-json` (a denial of service from a hostile AWS JSON response, in Bedrock credential handling). Its fix needs a newer `aws-config`, which conflicts with a pinned `rand` patch today.
+
 ### Fixed
 - **Switching provider mid-session keeps the session's context.** The client built for the new provider started without the rollout budget, the executed-tool recorder, the event sender, the prompt-cache key and response headers, and the thread's required cyber-access programs, so budget checks and tool-call recording stopped after the switch and a required cyber-access program was no longer enforced. All of it now carries over from the first client. A thread with a required cyber-access program keeps requiring it after a switch, so on such a thread a provider that sends none will be refused, as the first one would have been.
 

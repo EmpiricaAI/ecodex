@@ -1,4 +1,12 @@
 {
   "about": "Shipped advisories ecodex accepts until upstream codex moves the dependency (scripts/scoped_cargo_audit.py). Each needs a semver-major bump in an upstream crate; re-check at every upstream sync and remove an entry once the audit no longer reports it (a stale entry fails the gate).",
-  "accepted": []
+  "accepted": [
+    {
+      "id": "RUSTSEC-2026-0661",
+      "crate": "aws-smithy-json",
+      "reason": "Uncontrolled recursion in the unknown-key skip path: a denial of service from a hostile JSON response parsed by the AWS SDK (aws-config, in codex-aws-auth for Bedrock credentials). The fix is aws-smithy-json >=0.62.7, which needs a newer aws-config; `cargo update -p aws-config --precise 1.14.0` fails today on a conflict with the workspace's patched rand, and upstream codex's rust-v0.175.0 lock carries the same 0.61.9. Taken as accepted until upstream moves aws-config. Not verified: which AWS endpoints a response can come from beyond the credential and token calls.",
+      "recorded": "2026-12-09",
+      "recheck": "each upstream sync; remove when the audit stops reporting it"
+    }
+  ]
 }
