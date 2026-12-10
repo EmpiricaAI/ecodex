@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.174.1] - 2026-12-10
+
 ### Security
 - **Dependency fixes for advisories published since 0.174.0.** `serde_json` 1.0.157 (three advisories, one a stack overflow on untrusted JSON), `tar` 0.4.46 (a PAX header desynchronisation), and `cmov` 0.5.4 (wrong results on 64-bit ARM, reached through plugin zip handling). Upstream codex's 0.175.0 still carries the older versions.
 - **One advisory is accepted for now:** `aws-smithy-json` (a denial of service from a hostile AWS JSON response, in Bedrock credential handling). Its fix needs a newer `aws-config`, which conflicts with a pinned `rand` patch today.
@@ -1240,7 +1242,8 @@ alpha-only above `0.137`, so ecodex ships a clean `0.146.0` on the pinned
 
 Pre-release development. Not yet versioned. The full pre-versioning history is in the git log and on the [build/v1-plugin branch](https://github.com/EmpiricaAI/ecodex/commits/build/v1-plugin).
 
-[Unreleased]: https://github.com/EmpiricaAI/ecodex/compare/v0.174.0...HEAD
+[Unreleased]: https://github.com/EmpiricaAI/ecodex/compare/v0.174.1...HEAD
+[0.174.1]: https://github.com/EmpiricaAI/ecodex/compare/v0.174.0...v0.174.1
 [0.174.0]: https://github.com/EmpiricaAI/ecodex/compare/v0.174.0...v0.174.0
 [0.172.0]: https://github.com/EmpiricaAI/ecodex/compare/v0.172.0...v0.172.0
 [0.170.3]: https://github.com/EmpiricaAI/ecodex/compare/v0.170.2...v0.170.3

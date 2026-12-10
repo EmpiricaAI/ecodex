@@ -30,19 +30,19 @@ Beta. **`main` tracks a stable upstream codex tag**, the one recorded in `codex-
 
 `main` is the canonical branch and carries all active work. Upstream `openai/codex` is tracked through the `upstream` remote; stable upstream tags are merged in periodically. The CLI is daily-driven by the ecodex team.
 
-## What's New in 0.174.0
+## What's New in 0.174.1
 
-- Folded upstream codex 0.174.0
-- The curated `/model` picks
-- Empirica core 1.17.21 hooks
-- A read-only-only requirement no longer blocks switching to read-only when a plugin declares writable roots
+- Dependency fixes for advisories published since 0.174.0
+- One advisory is accepted for now:
+- The curated `/model` picks stay in the picker when the session's provider refreshes its list
+- Switching provider mid-session keeps the session's context
 
 The detail is in the [CHANGELOG](CHANGELOG.md).
 
 **Earlier releases**
 
+- **0.174.0** — Folded upstream codex 0.174.0
 - **0.172.0** — Empirica hooks re-vendored from core 1.17.20
-- **0.170.3** — A symlinked `.git` can no longer extend `writable_git` into another repository
 
 ## What's Coming
 
