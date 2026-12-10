@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Changed
+- **The base prompt teaches what the Sentinel enforces.** It now says how to carry a goal into a transaction (list it in `goal_ids` at PREFLIGHT), that planned work should have a due date, and what discipline mode lets run outside a transaction and what still needs one. The gate already behaved this way; the model was not told.
+
+
 ## [0.174.1] - 2026-12-10
 
 ### Security

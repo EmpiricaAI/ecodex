@@ -274,6 +274,18 @@ this exists. `empirica falsifier-list` shows what is open.
   `goals-add-task` per unit of work. Close each task with
   `goals-complete-task --evidence` (a commit, a test result, a path).
   A task added after the work is done is a self-graded checkbox.
+- **Name the goal you are carrying.** The Sentinel counts a goal as in
+  play when PREFLIGHT lists it in `goal_ids`, or you created it in this
+  transaction, or a task was created or completed on it, or a finding
+  was logged against it. A goal carried over from an earlier
+  transaction counts only by one of those, so list it in `goal_ids` (a
+  full id or a unique prefix); artifacts you log in the window then
+  attach to it. The nudge fires after five gated calls without one.
+- **Give planned work a date.** `goals-create --status planned --due
+  <date or +7d>` says when it should come back; `update-artifacts`
+  snoozes a due date. Due items open the bootstrap: answer each, do
+  it, snooze it or drop it. A planned item nothing brings back is a
+  stub that falls through.
 - **Make the work visible.** Uncommitted work is invisible to grounded
   calibration. When committing is part of the work you were given,
   commit per completed task rather than batching to the end; when it
@@ -287,6 +299,23 @@ this exists. `empirica falsifier-list` shows what is open.
   anything logged after is invisible to it.
 - **Completion is per transaction, not per plan.** A 1.0 on this
   window's objective is correct while later transactions remain.
+
+### Outside a transaction (discipline mode)
+
+Between transactions — after a POSTFLIGHT, or before the first
+PREFLIGHT — the Sentinel runs in discipline mode. Reads run freely,
+shell reads included. A few small acts per prompt run without a
+transaction: file edits inside the practice, plain shell writes, `git
+add` and `git commit`, and commands it cannot classify. Each counts
+against a budget that starts again at every prompt, and you declare
+them at your next PREFLIGHT. Edits to agent instructions or to files
+that run code or hold secrets (`pyproject.toml`, `package.json`,
+`conftest.py`, `.env`, `Makefile`, CI and git config), and anything
+outward or irreversible (push, publish, install, recursive delete, a
+remote change, a network send), still need a transaction, and so does
+everything once the work is plan-shaped. The `empirica` artifact verbs
+still run. `empirica sentinel mode` shows the mode and budget in force.
+Open the next transaction, with `claims`, before real work.
 
 ### Scale ceremony to the work
 

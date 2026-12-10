@@ -1,6 +1,5 @@
 ---
 source: tui/src/managed_worktree_model_tests.rs
-assertion_line: 264
 expression: "context_snapshot::format_context_snapshot(\"Model request history for creating, polling and listing a task-attached checkout, then renaming another task through MCP. Separate assertions verify retained cwd/environment roots, not sandbox enforcement.\",\n&entries,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
 ---
 Scenario: Model request history for creating, polling and listing a task-attached checkout, then renaming another task through MCP. Separate assertions verify retained cwd/environment roots, not sandbox enforcement.
@@ -39,7 +38,7 @@ Settings:
 
     The name is the design: **e**pistemic + co**dex**. Coding is the
     surface; calibrated practice underneath is what makes the work durable.
-    <OMITTED 799 LINES; ~8994 TOKENS; hash=3a770c65712df9c1>
+    <OMITTED 828 LINES; ~9437 TOKENS; hash=ec53d23196ce524b>
     If something genuinely blocks you (missing credentials, an external
     service down, a decision only the user can make), surface it cleanly
     with what you've tried and what you need.
