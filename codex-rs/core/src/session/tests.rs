@@ -6600,6 +6600,61 @@ async fn provider_swap_keeps_the_threads_required_cyber_access_programs() {
     );
 }
 
+/// ecodex: the API-key cyber-access policy is resolved from the provider that
+/// receives requests, so a swap to a provider that does not support cyber
+/// access programs must not keep the policy the first provider had.
+#[tokio::test]
+async fn provider_swap_recomputes_the_api_key_cyber_access_policy() {
+    let (sess, _tc) = make_session_and_context().await;
+    let with_policy = (*sess.services.model_client.load_full())
+        .clone()
+        .with_session_context(
+            crate::PromptCacheKey::default(),
+            /*session_id_override*/ None,
+            async_channel::bounded(1).0,
+            &codex_extension_api::ExtensionData::new("swap-policy-test"),
+            crate::cyber_access_program::ApiKeyCyberAccessPrograms::Enabled,
+            /*required_cyber_access_programs*/ None,
+        );
+    sess.services
+        .model_client
+        .store(std::sync::Arc::new(with_policy));
+
+    let (provider, config, session_source) = {
+        let state = sess.state.lock().await;
+        (
+            state.session_configuration.provider.clone(),
+            std::sync::Arc::clone(&state.session_configuration.original_config_do_not_use),
+            state.session_configuration.session_source.clone(),
+        )
+    };
+    let mut new_provider = provider.info().clone();
+    new_provider.name = "A provider without cyber access programs".to_string();
+    new_provider.capabilities = Some(codex_model_provider_info::ModelProviderCapabilities {
+        cyber_access_programs: Some(false),
+        ..Default::default()
+    });
+    sess.swap_model_client_to_provider(crate::session::ProviderSwapPlan {
+        new_provider_name: new_provider.name.clone(),
+        new_provider,
+        config,
+        session_source,
+        originator: "test_originator".to_string(),
+    })
+    .await;
+
+    assert!(
+        matches!(
+            sess.services
+                .model_client
+                .load()
+                .api_key_cyber_access_programs_for_test(),
+            crate::cyber_access_program::ApiKeyCyberAccessPrograms::UnsupportedProvider
+        ),
+        "the swapped client resolves the policy for its own provider"
+    );
+}
+
 #[tokio::test]
 async fn permission_profile_updates_apply_to_next_turn_environment() {
     for apply_on_turn_start in [false, true] {

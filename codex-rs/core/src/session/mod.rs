@@ -2475,6 +2475,19 @@ impl Session {
     pub(crate) async fn swap_model_client_to_provider(&self, plan: ProviderSwapPlan) {
         let thread_id = self.thread_id;
         let auth_manager = Arc::clone(&self.services.auth_manager);
+        // The API-key cyber-access policy depends on the provider that now receives
+        // the requests. The plan carries the provider's info and name but not its
+        // id, so the built-in OpenAI provider is recognised from its info.
+        let api_key_cyber_access_programs =
+            crate::cyber_access_program::ApiKeyCyberAccessPrograms::for_provider(
+                &plan.new_provider,
+                if plan.new_provider.is_openai() {
+                    codex_model_provider_info::OPENAI_PROVIDER_ID
+                } else {
+                    plan.new_provider_name.as_str()
+                },
+                &plan.config.features,
+            );
         let new_client = crate::client::ModelClient::new(
             codex_model_provider::create_model_provider(plan.new_provider, Some(auth_manager)),
             if plan
@@ -2527,7 +2540,8 @@ impl Session {
         )
         // ecodex: keep the session-scoped context (budget, recorder, event
         // sender, cache key, cyber-access requirement) the first client had.
-        .inheriting_session_context(&self.services.model_client.load());
+        .inheriting_session_context(&self.services.model_client.load())
+        .with_api_key_cyber_access_programs(api_key_cyber_access_programs);
         // The new client starts at window_generation 0 (fresh WebSocket
         // session generation for the new provider). Old turn-scoped
         // sessions kept their snapshot via Arc, so existing in-flight work

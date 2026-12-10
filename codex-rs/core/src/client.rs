@@ -1538,7 +1538,9 @@ impl ModelClient {
     /// executed-tool recorder, the event sender and cache-key policy, the
     /// response headers and attribution, and the thread's cyber-access
     /// requirement, which fails closed because it belongs to the thread, not to
-    /// a provider. Everything provider-bound stays as `ModelClient::new` set it.
+    /// a provider. Everything provider-bound stays as `ModelClient::new` set it,
+    /// and the API-key cyber-access policy is the caller's to resolve for the
+    /// new provider (`with_api_key_cyber_access_programs`).
     pub(crate) fn inheriting_session_context(mut self, previous: &ModelClient) -> Self {
         self.quote_guardian_replies = previous.quote_guardian_replies;
         self.usage_attribution_policy = previous.usage_attribution_policy;
@@ -1549,9 +1551,23 @@ impl ModelClient {
         self.restored_history = previous.restored_history;
         self.budget_policy = previous.budget_policy.clone();
         self.executed_tool_calls = previous.executed_tool_calls.clone();
-        self.api_key_cyber_access_programs = previous.api_key_cyber_access_programs;
         self.required_cyber_access_programs = previous.required_cyber_access_programs.clone();
         self
+    }
+
+    pub(crate) fn with_api_key_cyber_access_programs(
+        mut self,
+        programs: cyber_access_program::ApiKeyCyberAccessPrograms,
+    ) -> Self {
+        self.api_key_cyber_access_programs = programs;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn api_key_cyber_access_programs_for_test(
+        &self,
+    ) -> cyber_access_program::ApiKeyCyberAccessPrograms {
+        self.api_key_cyber_access_programs
     }
 
     pub(crate) fn with_guardian_reply_rendering(mut self, enabled: bool) -> Self {
