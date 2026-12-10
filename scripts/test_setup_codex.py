@@ -78,3 +78,45 @@ def test_import_cycle_terminates():
     hooks = {"a.py": "import first\n"}
     lib = {"first.py": "import second\n", "second.py": "import first\n"}
     assert needed(hooks, {"first.py", "second.py"}, set(), lib) == ["first.py", "second.py"]
+
+
+# ── skills policy ───────────────────────────────────────────────────
+def test_transform_renames_the_claude_only_question_tool():
+    out = mod.transform_skill("Ask with AskUserQuestion (the prediction first).")
+    assert "request_user_input" in out and "AskUserQuestion" not in out
+
+
+def test_transform_names_ecodex_in_the_harness_table():
+    out = mod.transform_skill("| The `empirica` CLI (Claude Code with the core plugin) | x |")
+    assert "(ecodex, or Claude Code with the core plugin)" in out
+
+
+def test_a_core_skill_nobody_classified_fails_the_gate():
+    bundled = {n for n, (k, _) in mod.SKILLS.items() if k in {"sync", "fork"}} | mod.ECODEX_ONLY_SKILLS
+    core = set(mod.SKILLS) | {"brand-new-skill"}
+    problems = mod.skills_policy_problems(core, bundled)
+    assert problems == ["core skill 'brand-new-skill' is not classified in SKILLS (sync, fork or skip with a reason)"]
+
+
+def test_the_current_table_is_consistent_with_itself():
+    bundled = {n for n, (k, _) in mod.SKILLS.items() if k in {"sync", "fork"}} | mod.ECODEX_ONLY_SKILLS
+    assert mod.skills_policy_problems(set(mod.SKILLS), bundled) == []
+
+
+def test_a_skip_without_a_reason_and_a_bundled_skip_are_problems():
+    saved = dict(mod.SKILLS)
+    try:
+        mod.SKILLS["loop-cron"] = ("skip", "")
+        bundled = {n for n, (k, _) in mod.SKILLS.items() if k in {"sync", "fork"}} | mod.ECODEX_ONLY_SKILLS
+        assert any("loop-cron" in p and "no reason" in p for p in mod.skills_policy_problems(set(mod.SKILLS), bundled))
+        mod.SKILLS["loop-cron"] = ("skip", "no /loop here")
+        assert any("loop-cron" in p and "bundled" in p for p in mod.skills_policy_problems(set(mod.SKILLS), bundled | {"loop-cron"}))
+    finally:
+        mod.SKILLS.clear()
+        mod.SKILLS.update(saved)
+
+
+def test_the_real_plugin_directory_matches_the_table():
+    bundled = {p.name for p in (mod.PLUGIN / "skills").iterdir() if p.is_dir() and not p.name.startswith(".")}
+    in_table = {n for n, (k, _) in mod.SKILLS.items() if k in {"sync", "fork"}} | mod.ECODEX_ONLY_SKILLS
+    assert bundled == in_table, (bundled ^ in_table)

@@ -64,10 +64,97 @@ RETIRED = {
     "listener-uninstall-pickup.py",
 }
 
+# ── Skills policy ───────────────────────────────────────────────────
+# Every skill in core's open plugin is classified here. A skill core adds fails
+# `--check-skills` until someone decides, which is the whole point: "bundled, or
+# listed with a reason" is checked, not remembered.
+#   sync  vendored from core with `transform_skill`; never hand-edit the copy.
+#   fork  hand-maintained here (de-Claude'd and edited); drift is reported,
+#         never overwritten.
+#   skip  not bundled; the reason is required.
+SKILLS: dict[str, tuple[str, str]] = {
+    # sync: single-file skills; the only Claude-only token is AskUserQuestion, rewritten
+    "architecture-review": ("sync", ""),
+    "capability-review": ("sync", ""),
+    "epistemic-gardening": ("sync", ""),
+    "graph-harvest": ("sync", ""),
+    "pre-action-grounding": ("sync", ""),
+    "reporting-discipline": ("sync", ""),
+    "source-show": ("sync", ""),
+    # fork: bundled, hand-maintained
+    "artifact-graph": ("fork", "hand de-Claude'd; core has moved"),
+    "authoring-guidance": ("fork", "hand de-Claude'd"),
+    "code-audit": ("fork", "hand de-Claude'd; core has moved"),
+    "code-docs-align": ("fork", "hand de-Claude'd; core has moved"),
+    "dispatch-agent": ("fork", "hand de-Claude'd"),
+    "eat-the-broccoli": ("fork", "vendored through core's copy with a hand-written notice"),
+    "empirica-constitution": ("fork", "ecodex's own routing index"),
+    "epistemic-persistence-protocol": ("fork", "hand de-Claude'd"),
+    "epistemic-transaction": ("fork", "hand de-Claude'd; core has moved"),
+    "ewm-interview": ("fork", "hand de-Claude'd; core has moved"),
+    "forecast": ("fork", "hand de-Claude'd; core has moved"),
+    "practice-model": ("fork", "hand edited: agent paragraph, headings"),
+    "pre-publish": ("fork", "ecodex's own release references"),
+    "render": ("fork", "hand edited: apply_patch, mdview fallback"),
+    # skip: not bundled
+    "agent-pipeline": ("skip", "ships scripts and prompts for tiered Agent-tool runs; not run under codex's spawn_agent"),
+    "agent-review": ("skip", "reads Claude Code transcripts and ships scripts; needs a codex port"),
+    "epistemic-editing": ("skip", "ships a galley.py renderer and config; not run under codex"),
+    "inbox-listener": ("skip", "arms a Monitor listener; ecodex's native ntfy listener replaces it"),
+    "loop-cron": ("skip", "drives /loop and CronCreate, which codex does not have"),
+    "message-cleanup": ("skip", "removed from core in 1.18 (now `empirica message-cleanup`)"),
+    "services-audit-cron": ("skip", "removed from core in 1.18"),
+    "services-auditor": ("skip", "schedules itself with /loop; the scan is `empirica scan --explain`"),
+}
+# Bundled skills that core does not have.
+ECODEX_ONLY_SKILLS = {"diagnose", "onboard"}
+
+# Claude-only constructs rewritten for synced skills. Anything else Claude-specific
+# is left for the de-Claude scan to flag.
+SKILL_TOOL_RENAMES = (
+    ("AskUserQuestion", "request_user_input"),
+    # source-show's harness table names Claude Code only; ecodex is a harness too.
+    ("The `empirica` CLI (Claude Code with the core plugin)", "The `empirica` CLI (ecodex, or Claude Code with the core plugin)"),
+)
+
+
+def transform_skill(text: str) -> str:
+    """The Codex rewrite applied to a synced skill's text."""
+    for old, new in SKILL_TOOL_RENAMES:
+        text = text.replace(old, new)
+    return text
+
+
+def skills_policy_problems(core_skills: set[str], bundled: set[str]) -> list[str]:
+    """What is wrong between core's skills, the policy table and what is bundled."""
+    problems = []
+    for name in sorted(core_skills - SKILLS.keys()):
+        problems.append(f"core skill {name!r} is not classified in SKILLS (sync, fork or skip with a reason)")
+    for name in sorted(SKILLS.keys() - core_skills):
+        problems.append(f"SKILLS lists {name!r}, which core no longer has: remove or reclassify it")
+    for name, (kind, reason) in sorted(SKILLS.items()):
+        if kind not in {"sync", "fork", "skip"}:
+            problems.append(f"{name!r}: unknown kind {kind!r}")
+        elif kind in {"fork", "skip"} and not reason.strip():
+            problems.append(f"{name!r} is {kind} with no reason")
+        elif kind in {"sync", "fork"} and name not in bundled:
+            problems.append(f"{name!r} is {kind} but is not in the plugin's skills directory")
+        elif kind == "skip" and name in bundled:
+            problems.append(f"{name!r} is skip but is bundled: reclassify it")
+    for name in sorted(bundled - SKILLS.keys() - ECODEX_ONLY_SKILLS):
+        problems.append(f"bundled skill {name!r} is in neither SKILLS nor ECODEX_ONLY_SKILLS")
+    return problems
+
+
 # ── De-Claude scan ──────────────────────────────────────────────────
 # A flagged string contains any of these → legit (identifier / path / hook
 # contract / the genericized terminal fallback), never model-facing identity.
 _ALLOW_SUBSTR = (
+    # synced skills that name Claude Code accurately, as a fact about another harness or a report
+    # (the scan compares against lowercased lines)
+    "it counts what the ai ran through claude code on this machine",
+    "only the cortex connector (claude.ai, cowork, a phone)",
+    "(ecodex, or claude code with the core plugin)",
     "claude_session_id", "claude_task_id", "parent_claude_session_id",
     "subagent_claude_session_id", "stdin_claude_session_id", "_claude_sid",
     "existing_claude_id", "mcp__claude-in-chrome", "claude-in-chrome",
@@ -171,6 +258,70 @@ def git_ls(emp: Path, ref: str, reldir: str) -> list[str]:
     return [Path(p).name for p in r.stdout.split("\n") if p.strip() and not p.endswith("/")]
 
 
+def git_ls_files(emp: Path, ref: str, reldir: str) -> list[str]:
+    """Every file under reldir at ref, as paths relative to reldir."""
+    r = subprocess.run(
+        ["git", "-C", str(emp), "ls-tree", "-r", "--name-only", ref, f"{reldir}/"],
+        capture_output=True, text=True,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"git ls-tree failed for {ref}:{reldir}: {r.stderr.strip()}")
+    return [p[len(reldir) + 1:] for p in r.stdout.split("\n") if p.strip()]
+
+
+def core_skill_names(emp: Path, ref: str) -> set[str]:
+    r = subprocess.run(
+        ["git", "-C", str(emp), "ls-tree", "--name-only", "-d", ref, f"{EMP_PLUGIN}/skills/"],
+        capture_output=True, text=True,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"git ls-tree failed for {ref}:{EMP_PLUGIN}/skills: {r.stderr.strip()}")
+    return {Path(p).name for p in r.stdout.split("\n") if p.strip()}
+
+
+def sync_skills(emp: Path, ref: str, apply: bool, sync: "Sync") -> None:
+    """Vendor the `sync` skills, transformed. Fork and skip skills are never touched."""
+    skills_dir = PLUGIN / "skills"
+    for name, (kind, _reason) in sorted(SKILLS.items()):
+        if kind != "sync":
+            continue
+        reldir = f"{EMP_PLUGIN}/skills/{name}"
+        for rel in git_ls_files(emp, ref, reldir):
+            if rel == "README.md":
+                continue  # human docs for core's plugin; ecodex's skills carry only what the model reads
+            blob = git_show(emp, ref, f"{reldir}/{rel}")
+            try:
+                text = transform_skill(blob.decode("utf-8"))
+                out = text.encode("utf-8")
+            except UnicodeDecodeError:
+                out = blob  # a binary file travels as it is
+            target = skills_dir / name / rel
+            if not target.exists() or target.read_bytes() != out:
+                sync.drifted.append(target)
+                if apply:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(out)
+
+
+def report_fork_drift(emp: Path, ref: str) -> None:
+    """How far each hand-maintained skill is from core's current copy (information only)."""
+    rows = []
+    for name, (kind, _reason) in sorted(SKILLS.items()):
+        if kind != "fork":
+            continue
+        try:
+            core = git_show(emp, ref, f"{EMP_PLUGIN}/skills/{name}/SKILL.md").decode("utf-8", "replace").splitlines()
+        except RuntimeError:
+            continue
+        ours = (PLUGIN / "skills" / name / "SKILL.md").read_text("utf-8", errors="replace").splitlines()
+        import difflib
+        n = sum(1 for d in difflib.unified_diff(core, ours, lineterm="", n=0) if d[:1] in "+-" and d[:3] not in ("+++", "---"))
+        rows.append((n, name))
+    print("\nFORK DRIFT (hand-maintained skills vs core's copy; changed lines, information only):")
+    for n, name in sorted(rows, reverse=True):
+        print(f"  {n:5d}  {name}")
+
+
 # ── pipeline phases ─────────────────────────────────────────────────
 @dataclass
 class Sync:
@@ -191,6 +342,8 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--ref", default="develop", help="empirica git ref to import from")
     ap.add_argument("--empirica", default=str(DEFAULT_EMPIRICA), help="empirica repo path")
     ap.add_argument("--no-verify", action="store_true", help="skip py_compile + tests")
+    ap.add_argument("--check-skills", action="store_true",
+                    help="offline gate: every core skill is classified in SKILLS and what is bundled matches; exit 1 on a problem")
     return ap.parse_args()
 
 
@@ -448,6 +601,18 @@ def main() -> int:
         print(f"✗ empirica repo not found at {emp}", file=sys.stderr)
         return 2
 
+    if args.check_skills:
+        bundled = {p.name for p in (PLUGIN / "skills").iterdir() if p.is_dir() and not p.name.startswith(".")}
+        problems = skills_policy_problems(core_skill_names(emp, args.ref), bundled)
+        for line in problems:
+            print(f"✗ {line}", file=sys.stderr)
+        if not problems:
+            kinds = [k for k, _ in SKILLS.values()]
+            print(f"✓ skills policy: {len(SKILLS)} core skills classified "
+                  f"(sync {kinds.count('sync')}, fork {kinds.count('fork')}, skip {kinds.count('skip')}), "
+                  f"{len(ECODEX_ONLY_SKILLS)} ecodex-only")
+        return 1 if problems else 0
+
     missing_targets = [path for path in DIR_MAP if not path.is_dir()]
     if missing_targets:
         for path in missing_targets:
@@ -460,8 +625,10 @@ def main() -> int:
     sync = import_vendored(emp, args.ref, args.apply)
     if sync is None:
         return 2
+    sync_skills(emp, args.ref, args.apply, sync)
     scan_skills(sync.flags)
     report(sync, args.apply)
+    report_fork_drift(emp, args.ref)
 
     if args.apply and not args.no_verify and not verify(sync.drifted):
         return 1

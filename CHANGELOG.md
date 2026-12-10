@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ## [Unreleased]
 
 ### Changed
+- **Seven more of Empirica's skills are bundled: `reporting-discipline`, `epistemic-gardening`, `pre-action-grounding`, `capability-review`, `graph-harvest`, `architecture-review` and `source-show`.** `scripts/setup-codex.py` now classifies every skill in Empirica's open plugin as synced, hand-maintained or skipped with a reason, rewrites the synced ones for Codex, and `--check-skills` (run in CI) fails when Empirica adds a skill nobody has classified. Five skills stay out because they depend on Claude Code's `/loop`, a Monitor listener or its transcripts, and three more ship scripts not yet run under codex; the reasons are in the table and in `docs/ecodex/api/skills.md`.
 - **The base prompt teaches what the Sentinel enforces.** It now says how to carry a goal into a transaction (list it in `goal_ids` at PREFLIGHT), that planned work should have a due date, and what discipline mode lets run outside a transaction and what still needs one. The gate already behaved this way; the model was not told.
 
 

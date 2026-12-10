@@ -133,6 +133,13 @@ jobs:
       - name: Check the empirica-core pin matches the vendored commit
         run: python3 scripts/check_empirica_core_pin.py
 
+      # Every skill in empirica's open plugin must be classified in SKILLS
+      # (sync, fork or skip with a reason), and what is bundled must match the
+      # table, so a skill core adds cannot slip past unnoticed (the roadmap's
+      # skill-parity prediction). Offline; reads the pinned core checkout above.
+      - name: Check every core skill is classified
+        run: python3 scripts/setup-codex.py --check-skills --empirica empirica-core --ref HEAD
+
       # Workflow files are checked against GitHub's expression-context rules,
       # which a YAML parse cannot see: a job-level `if:` that read `matrix`
       # left release.yml unloadable for six hours on 2026-10-23 (every push
@@ -167,7 +174,7 @@ jobs:
           "$RUNNER_TEMP/vendored-hooks-venv/bin/python" -m pytest \
             scripts/test_check_upstream_sync_tag.py scripts/test_check_empirica_core_pin.py \
             scripts/test_readme_sections.py scripts/test_broccoli_evidence.py \
-            scripts/test_scoped_cargo_audit.py -q
+            scripts/test_scoped_cargo_audit.py scripts/test_setup_codex.py -q
 
       # README's What's New / What's Coming are rendered from CHANGELOG.md and
       # docs/ROADMAP.yaml; a hand edit or a forecast changed without a dated

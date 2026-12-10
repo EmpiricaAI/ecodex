@@ -6,29 +6,38 @@ into the plugin binary, so every ecodex release ships the set it was built with.
 
 ## Registered skills
 
-Sixteen skills. Fourteen come from the Claude Code empirica plugin: thirteen were
-adapted in place for a model-agnostic host, and `eat-the-broccoli` is carried
-verbatim because its catalog is written for any host. `diagnose` and `onboard` are
-ecodex's own.
+Twenty-three skills, in three groups. Seven are **synced**: copied from the
+Claude Code empirica plugin by `scripts/setup-codex.py` with a small rewrite
+(`AskUserQuestion` becomes `request_user_input`), never edited here. Fourteen are
+**forks**: vendored once and adapted in place for a model-agnostic host, so edits
+here are durable (`eat-the-broccoli` is carried nearly verbatim because its
+catalog is written for any host). `diagnose` and `onboard` are ecodex's own.
 
-| Skill | Pinned | Purpose |
-|---|---|---|
-| `epistemic-transaction` | yes | Plan multi-step work as measured PREFLIGHT→CHECK→POSTFLIGHT transactions |
-| `epistemic-persistence-protocol` | yes | Hold positions under pushback with calibrated backbone |
-| `empirica-constitution` | | Index: routes each moment to the Empirica skill that covers it, plus recovery steps when the machinery breaks |
-| `artifact-graph` | | Typing, connecting and retracting artifacts: type collapse, split before you log, provenance and visibility, orphans, the cognitive immune system |
-| `practice-model` | | Which practice work belongs to: `--project-id`, remote or client machines, the entity registry, practice versus repository |
-| `authoring-guidance` | | Where guidance belongs (tool, skill or prompt) and the rules for writing it |
-| `code-audit` | | Structured code-quality investigation producing Empirica artifacts |
-| `code-docs-align` | | Verify docs, docstrings, comments and ref-docs match the code |
-| `dispatch-agent` | | Spawn subagents with inherited Empirica context |
-| `eat-the-broccoli` | | Quality sweep: deterministic tooling plus a pattern catalog for failures that pass every test |
-| `pre-publish` | | Ordered gates before a push, tag or release: scope, deterministic tier, independent sweep with every finding traced, hot path, gaps, CI on the exact commit, cut and verify |
-| `forecast` | | Turn "what comes next" into graded predictions: evidence kind, capped confidence, at most three questions with predicted answers, planned goals only after the user confirms, and gardening of past predictions |
-| `ewm-interview` | | Interview the user to generate `workflow-protocol.yaml` |
-| `render` | | Render markdown with ASCII diagrams to themed SVG via mdview |
-| `diagnose` | | Run `empirica diagnose --frontend ecodex` (plugin install, hooks, Sentinel, statusline, translator, providers) and triage each failure with the user |
-| `onboard` | | First-run orchestrator: composes `empirica diagnose --frontend ecodex`, `empirica onboard --ai-id` and ecodex's self-provisioning, then covers what diagnose does not — local model-server probe, model-metadata check, model smoke test, plain-vs-ecosystem mode, per-project practice setup, sandbox network check |
+| Skill | Pinned | Group | Purpose |
+|---|---|---|---|
+| `epistemic-transaction` | yes | fork | Plan multi-step work as measured PREFLIGHT→CHECK→POSTFLIGHT transactions |
+| `epistemic-persistence-protocol` | yes | fork | Hold positions under pushback with calibrated backbone |
+| `empirica-constitution` | | fork | Index: routes each moment to the Empirica skill that covers it, plus recovery steps when the machinery breaks |
+| `artifact-graph` | | fork | Typing, connecting and retracting artifacts: type collapse, split before you log, provenance and visibility, orphans, the cognitive immune system |
+| `practice-model` | | fork | Which practice work belongs to: `--project-id`, remote or client machines, the entity registry, practice versus repository |
+| `authoring-guidance` | | fork | Where guidance belongs (tool, skill or prompt) and the rules for writing it |
+| `code-audit` | | fork | Structured code-quality investigation producing Empirica artifacts |
+| `code-docs-align` | | fork | Verify docs, docstrings, comments and ref-docs match the code |
+| `dispatch-agent` | | fork | Spawn subagents with inherited Empirica context |
+| `eat-the-broccoli` | | fork | Quality sweep: deterministic tooling plus a pattern catalog for failures that pass every test |
+| `pre-publish` | | fork | Ordered gates before a push, tag or release: scope, deterministic tier, independent sweep with every finding traced, hot path, gaps, CI on the exact commit, cut and verify |
+| `forecast` | | fork | Turn "what comes next" into graded predictions: evidence kind, capped confidence, at most three questions with predicted answers, planned goals only after the user confirms, and gardening of past predictions |
+| `ewm-interview` | | fork | Interview the user to generate `workflow-protocol.yaml` |
+| `render` | | fork | Render markdown with ASCII diagrams to themed SVG via mdview |
+| `reporting-discipline` | | synced | Turn finished work into done/next bullets keyed to goals, with predicted answers for what waits on the user; names the four ways replies grow back |
+| `epistemic-gardening` | | synced | De-weed the artifact graph so retrieval surfaces what is live: resolve stale and superseded findings, close answered unknowns, verify or drop assumptions, archive done goals and stale sources, prune dangling edges |
+| `pre-action-grounding` | | synced | For a task whose why or done-condition was not volunteered: derive what must be true for done to be checkable, investigate before asking, grade each load-bearing item read, ran, retrieved or assumed |
+| `capability-review` | | synced | Tour what Empirica provides, measure what is used, and propose what to make prominent, teach or retire |
+| `graph-harvest` | | synced | Turn decisions, assumptions, unknowns and findings that already exist in documents, past conversations, code or designs into typed, linked artifacts |
+| `architecture-review` | | synced | Stress-test a proposed or existing system architecture: scalability bottlenecks, single points of failure, security gaps, cost traps and operational blind spots, ranked by blast radius |
+| `source-show` | | synced | Show, open, send or share a source or artifact (`empirica source-show --to pane\|browser\|phone\|auto`); covers local items, a missing pane and a seat with only the Cortex connector |
+| `diagnose` | | ecodex | Run `empirica diagnose --frontend ecodex` (plugin install, hooks, Sentinel, statusline, translator, providers) and triage each failure with the user |
+| `onboard` | | ecodex | First-run orchestrator: composes `empirica diagnose --frontend ecodex`, `empirica onboard --ai-id` and ecodex's self-provisioning, then covers what diagnose does not — local model-server probe, model-metadata check, model smoke test, plain-vs-ecosystem mode, per-project practice setup, sandbox network check |
 
 `pre-publish` carries two reference files beside its `SKILL.md`:
 `references/sweep-brief.md`, the brief each read-only reviewer gets, and
@@ -97,32 +106,48 @@ copy they loaded.
 
 ## Source of truth and sync
 
-Skills are a **snapshot layer**, unlike the hooks. The vendored hooks under
-`assets/hooks_scripts/` are re-synced verbatim from empirica by
-`scripts/setup-codex.py` and never edited in place; the skills were vendored
-from the empirica plugin and then adapted here, so edits made in
-`codex-rs/codex-empirica-plugin/skills/` are durable and must not be
-overwritten by a copy from upstream. `setup-codex.py` deliberately keeps
-`skills/` out of its sync map and only *scans* it, flagging any host-specific
-wording (a regression or a newly vendored skill) in its report.
+`scripts/setup-codex.py` holds one table, `SKILLS`, that classifies **every**
+skill in empirica's open plugin:
 
-To pick up a new or changed skill from empirica: copy that one skill in by hand,
-adapt it, run `python3 scripts/setup-codex.py` and clear what it flags, and commit
-on `main`. Two exceptions:
+- **sync**: vendored from empirica with `transform_skill` on every run. Do not
+  edit the copy here; change the transform or the table.
+- **fork**: vendored once and hand-maintained. The script never overwrites a
+  fork. It prints how many lines each fork differs from empirica's current copy
+  ("fork drift"), which is information, not a failure: merge what is worth
+  merging by hand.
+- **skip**: not bundled, and the entry carries the reason.
 
-- **`eat-the-broccoli`** is not adapted. Copy empirica's file over it, put back
-  the vendor notice at its top, which records the adaptations a sync must
-  re-apply, and run the scan. Its catalog rows tell real incidents, some of which
-  name Claude Code, so the scan flags it by design.
-- **`pre-publish`** keeps ecodex's `references/ecodex-release.md`, which has no
-  upstream counterpart. Empirica's own release reference is not bundled.
+`python3 scripts/setup-codex.py --check-skills` is the gate, and CI runs it
+against the pinned empirica checkout. It fails when empirica has a skill the
+table does not classify (so a new upstream skill needs a decision), when the
+table lists a skill empirica no longer has, when a sync or fork skill is missing
+from `skills/`, or when a skip skill is bundled anyway. `diagnose` and `onboard`
+have no upstream counterpart and are listed in `ECODEX_ONLY_SKILLS`.
 
-`diagnose` and `onboard` have no upstream counterpart.
+To take a new empirica skill: add it to `SKILLS` as `sync` (clean, or only
+`AskUserQuestion` to rewrite), `fork` (needs adapting by hand) or `skip` (with
+the reason), run the script with `--apply`, and clear what the de-Claude scan
+flags. A phrase that names Claude Code accurately goes in the script's allow
+list, lowercased, because the scan compares lowercased lines.
+
+Two forks keep local files: `pre-publish` has `references/ecodex-release.md`,
+which has no upstream counterpart, and `eat-the-broccoli` carries a vendor
+notice at its top listing the adaptations a copy must re-apply. Empirica's
+per-skill `README.md` files are for humans and are not vendored.
 
 ## Not included
 
-| Excluded skill | Why |
+Skipped on purpose, with the reasons recorded in `SKILLS`:
+
+| Skill | Why |
 |---|---|
-| `using-superpowers` (foundational) | Loaded as part of session bootstrap, not user-callable |
-| `*-deprecated` skills | Aliased to their replacements |
-| Claude-Code-only operational skills (mailbox poll/send, gardening, reporting discipline, …) | Their steers live in the ecodex base prompt and `AGENTS.md` reminder rather than as separate skills |
+| `inbox-listener` | Arms a Monitor-based listener; ecodex's native ntfy listener replaces it |
+| `loop-cron` | Drives `/loop` and `CronCreate`, which codex does not have |
+| `services-auditor` | Schedules itself with `/loop`; the scan is `empirica scan --explain` |
+| `agent-pipeline` | Ships scripts and prompts for tiered Agent-tool runs; not run under codex's `spawn_agent` |
+| `agent-review` | Reads Claude Code transcripts and ships scripts; needs a codex port |
+| `epistemic-editing` | Ships a `galley.py` renderer and config; not run under codex |
+| `message-cleanup`, `services-audit-cron` | Removed from core in 1.18 (the first is now `empirica message-cleanup`) |
+
+The mailbox send and poll skills belong to Cortex's bundle, not empirica's open
+plugin; asking Cortex to ship them to ecodex seats is an open request.

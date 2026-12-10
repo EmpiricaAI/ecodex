@@ -1,0 +1,63 @@
+---
+name: source-show
+description: "Use when the person asks to see, open, pull up, send or share a source or an artifact: 'show me that source', 'open the pricing doc', 'put it in the pane', 'send it to my phone', 'I'm heading out, send me X', 'can I read the original'. Maps their words to `empirica source-show` (--query or an id, --to pane|browser|phone|auto) or, on a seat with only the Cortex connector, to cortex_send_to_phone; finds the item by words and asks one predictive question when unsure; covers local items, a missing pane and a seat without Cortex."
+version: 1.1.1
+---
+
+# Showing a source or artifact
+
+Put one source or artifact in front of the person, rendered by type (text, markdown, image, pdf, link, audio, video,
+file), when they want the **thing itself**. A summary in chat answers a question about it; showing it answers "let me
+see it". One item per request: ten items are a list, and a list belongs in chat.
+
+## Which seat you are on
+
+| You have | Use |
+|---|---|
+| The `empirica` CLI (ecodex, or Claude Code with the core plugin) | `empirica source-show`, below: pane, browser or phone |
+| Only the Cortex connector (claude.ai, Cowork, a phone) | `cortex_send_to_phone(kind, ref, practice?)`: phone only; `kind` is `source` or `artifact` |
+
+## Find the item
+
+If they name it by words, pass the words: `empirica source-show --query "pricing model"`. The practice ranks what
+matches (titles count most).
+- **A clear winner** is shown at once; say in one line which item it was.
+- **`error: ambiguous`** returns the candidates, most likely first, with `recommended`. Ask **one** question with the
+  recommended item as the first option marked *(Recommended)* and the others after it. Never ask a bare "which one?".
+- **`error: no_match`**: say so, and ask what else they remember of it.
+
+With an id (a source id, its Cortex id, or an artifact id; a unique prefix of 8+ characters works), pass it directly.
+Never guess an id. On a connector-only seat, find the id with the connector's search first, and ask the same predictive
+question when several fit.
+
+## Their words → where it goes
+
+| They say | Run |
+|---|---|
+| "show me", "open it" (no place named) | `--to auto` (the default) |
+| "here", "in the terminal", "in the pane", "next to this" | `--to pane` |
+| "in my browser", "open it properly" | `--to browser` |
+| "send it to my phone", "I'm heading out", "for later" | `--to phone` |
+
+`auto` uses the pane when the person is at the machine (a tmux keypress in the last 10 minutes), the browser when no
+pane runs, and the phone when they are away. The JSON says where it went (`to`); tell them in one line.
+
+## When it does not go through
+
+- **`no_pane`**: no artifacts pane runs. **Ask** before opening one, because it changes their tmux layout. On yes, rerun
+  with `--create-pane`; otherwise offer `--to browser`.
+- **`local` with `--to phone`**: a local item has not reached Cortex. Show it here (`--to pane` or `--to browser` never
+  leave the machine). Sending a local item to the phone (an upload for them alone, deleted after 24 hours) is being
+  built; until `source-show` does it, say so rather than working around it. Never change its visibility on your own.
+- **`no_cortex`**: no Cortex on this machine, so no phone; the pane and the browser still work.
+- **`unreachable`**: they look away and the item cannot reach the phone. Say so; do not retry.
+- **"not available to you"**: Cortex cannot show it to them: their access does not cover it, or a shared item has not
+  reached Cortex yet (a sync-push sends it). Say exactly that, never "not found"; offer the pane or the browser here.
+
+## Rules
+
+- The phone link is read-only and valid 24 hours. The notification carries no title, because a title can name a client.
+- A web address opens directly on the phone; a file Cortex does not hold shows an honest page with the original link.
+- Showing is not sharing. Lasting access for someone else changes the item's visibility or a practice's membership, and
+  is not done through a show.
+- Do not render secrets: a CRM asset's `secret_ref` stays hidden unless they ask for it by name.
