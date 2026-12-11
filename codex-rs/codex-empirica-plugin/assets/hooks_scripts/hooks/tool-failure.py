@@ -278,6 +278,47 @@ def _clear_pane_waiting() -> None:
         pass
 
 
+#: Errors that say a NAME does not exist: a column, table, verb, flag or choice (cortex prop_ecolrkzc, 2026-12-10).
+_NAME_ERRORS = re.compile(
+    r"no such column|no such table|unrecognized arguments|invalid choice|unknown command|"
+    r"no such option|unknown option|did you mean",
+    re.IGNORECASE,
+)
+
+
+def _name_error_nudge(error: str, tool_input=None) -> str | None:
+    """After an error naming something that does not exist, the move is to read the names, not to guess again."""
+    command = (tool_input or {}).get("command", "") if isinstance(tool_input, dict) else ""
+    if re.search(r"\bpytest\b", command or ""):
+        return None  # a failing test run prints these words in its assertions and captured output (1.18.3 sweep)
+    if not _NAME_ERRORS.search(error or ""):
+        return None
+    return (
+        "The error names something that does not exist. Read the real names before retrying, rather than guessing a "
+        "second one: `empirica <verb> --help` or `--schema`, `sqlite3 <db> 'PRAGMA table_info(<table>)'`, the tool's "
+        "own catalogue. A plausible name from memory is the usual cause."
+    )
+
+
+# Only a PARSE error: jq's own filter errors ("jq: error: syntax error", "Cannot index") are not merged stderr. The 2>&1 must
+# reach jq through one pipeline: ';', '&&', '||' or a newline end it (1.18.3 sweep: an earlier `make > log 2>&1;` fired it).
+_JQ_FAILED = re.compile(r"(?:^|jq: )parse error", re.IGNORECASE | re.MULTILINE)  # jq 1.6 prints no 'jq: ' prefix
+_STDERR_INTO_JQ = re.compile(r"2>&1[^|;&\n]*\|[^|;&\n]*\bjq\b")
+
+
+def _merged_stderr_nudge(tool_input, error: str) -> str | None:
+    """jq failed on a pipe that merged stderr into its input (goal 4fa7ecf8, 2026-12-10: 5 of ecodex's 8 JSON dead ends and
+    both of core's were this, not a CLI defect; stderr carries tips and warnings by design)."""
+    command = (tool_input or {}).get("command", "") if isinstance(tool_input, dict) else ""
+    if not _JQ_FAILED.search(error or "") or not _STDERR_INTO_JQ.search(command or ""):
+        return None
+    return (
+        "jq read stderr as well as stdout: the command merges them (2>&1) before jq. Empirica prints tips and warnings "
+        "on stderr and only the JSON on stdout under --output json, so drop 2>&1 (or send it to a file) and pipe stdout "
+        "alone into jq."
+    )
+
+
 def main():
     _clear_pane_waiting()
     try:
@@ -292,6 +333,10 @@ def main():
     _record_outcome(hook_input, "interrupted" if is_interrupt else "failure")
 
     logger.info(f"ToolFailure: {tool_name} | interrupt={is_interrupt} | {_truncate(error, 100)}")
+
+    nudge = None if is_interrupt else (_name_error_nudge(error, tool_input) or _merged_stderr_nudge(tool_input, error))
+    if nudge:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUseFailure", "additionalContext": nudge}}))
 
     # Skip interrupts — user cancelled, not a real failure
     if is_interrupt:

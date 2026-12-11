@@ -162,6 +162,7 @@ def _run_bootstrap(session_id: str, env: dict) -> tuple:
             "findings": (source.get("findings") or [])[:5],
             "unknowns": (source.get("unknowns") or [])[:5],
             "due": source.get("due") or [],
+            "workload": source.get("workload") or [],
             # The whole contract, rendered under a token budget by lib/context_render (goal 2e686e79): the three lists
             # above are kept for the context budget and older callers.
             "breadcrumbs": source,
@@ -836,6 +837,19 @@ def create_session_and_bootstrap(ai_id: str, project_id: str | None = None) -> d
     return result
 
 
+def _workload_lines(ctx: dict) -> list[str]:
+    """The workload's top actionable items not already under Due (goal 6d62b917); [] when there are none."""
+    due_ids = {str(i.get("id")) for i in (ctx.get("due") or []) if isinstance(i, dict)}
+    items = [i for i in (ctx.get("workload") or []) if isinstance(i, dict) and str(i.get("id")) not in due_ids][:5]
+    if not items:
+        return []
+    lines = ["**Workload** (top actionable; `empirica goals-ready --workload` lists all, messages included):"]
+    for i in items:
+        tail = f" ({i.get('reason')})" if i.get("reason") else ""
+        lines.append(f"  - {i.get('action')}: {i.get('kind')} {str(i.get('id'))[:8]} {i.get('title')}{tail}")
+    return [*lines, ""]
+
+
 def format_context(ctx: dict) -> str:
     """Format project context for prompt."""
     if not ctx:
@@ -860,10 +874,17 @@ def format_context(ctx: dict) -> str:
         parts.append("")
         due_head = list(parts)
 
+    workload = _workload_lines(ctx)
+    if workload:
+        parts += workload
+        due_head = list(parts)
+
     if isinstance(ctx.get("breadcrumbs"), dict):
         try:  # one renderer for the whole bootstrap contract, under a token budget (goal 2e686e79)
             from context_render import render
 
+            # The Goals section stays beside the workload: it carries the planned, blocked and overflow goals the workload's
+            # five places do not (1.18.4 sweep reverted dropping it: 'replaced by its weakest sample' again).
             return render(ctx["breadcrumbs"], head=due_head)
         except Exception:
             pass  # an older lib beside a newer hook: the short form below still reads

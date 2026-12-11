@@ -141,18 +141,22 @@ NOETIC_MCP_CORTEX = {
 
 # The CRM MCP server's READ tools (the CRM lane doc: reads are equally good through either door). Every upsert,
 # delete, link, scope, supersede, transfer and consent-event tool stays gated; an unclassified tool is praxic.
-NOETIC_MCP_CRM_READS = {
-    "mcp__empirica-crm__crm_whoami",
-    "mcp__empirica-crm__crm_schema",
-    "mcp__empirica-crm__crm_get",
-    "mcp__empirica-crm__crm_list_organizations",
-    "mcp__empirica-crm__crm_list_contacts",
-    "mcp__empirica-crm__crm_list_engagements",
-    "mcp__empirica-crm__crm_list_touchpoints",
-    "mcp__empirica-crm__crm_list_revenue_events",
-    "mcp__empirica-crm__crm_scope_changes",  # The disclosure log: read-only
-    "mcp__empirica-crm__crm_consent_state",  # Reads the current consent state; crm_record_consent_event is the write
-}
+_CRM_READ_TOOLS = (
+    "crm_whoami",
+    "crm_schema",
+    "crm_get",
+    "crm_list_organizations",
+    "crm_list_contacts",
+    "crm_list_engagements",
+    "crm_list_touchpoints",
+    "crm_list_revenue_events",
+    "crm_scope_changes",  # The disclosure log: read-only
+    "crm_consent_state",  # Reads the current consent state; crm_record_consent_event is the write
+)
+# The connector key decides the prefix a model sees. 'empirica-records' is the alias for the rename to Empirica records
+# (David 2026-12-10); both keys are served during the notice period, so the same reads stay noetic under either.
+_CRM_CONNECTOR_KEYS = ("empirica-crm", "empirica-records")
+NOETIC_MCP_CRM_READS = {f"mcp__{key}__{tool}" for key in _CRM_CONNECTOR_KEYS for tool in _CRM_READ_TOOLS}
 
 
 def _is_readonly_monitor_call(tool_name: str, tool_input) -> bool:
@@ -753,6 +757,7 @@ TRANSITION_COMMANDS = (
     "empirica project-switch",  # Switch active project context
     "empirica project-list",  # List available projects
     "empirica preflight-submit",  # Start new epistemic cycle (was missing = chicken-and-egg bug)
+    "empirica preflight",  # its kept alias (1.18.0 sweep)
     "git add",  # Stage work from completed transaction
     "git commit",  # Commit work from completed transaction
 )
@@ -800,10 +805,8 @@ EMPIRICA_TIER1_PREFIXES = (
     "empirica epistemics-list",
     "empirica epistemics-show",
     "empirica goals-list",
-    "empirica goal-list",
-    "empirica gl",  # Goal list + aliases
+    "empirica gl",  # Goal list + alias
     "empirica goals-progress",
-    "empirica goal-progress",  # Goal progress + alias
     "empirica goals-get-tasks",
     "empirica goals-discover",
     "empirica goal-analysis",  # Goal queries
@@ -839,7 +842,6 @@ EMPIRICA_TIER1_PREFIXES = (
     "empirica sentinel-status",
     "empirica sentinel-check",  # Sentinel queries - read-only
     "empirica goals-search",
-    "empirica goals-get-stale",  # Goal queries - read-only
     "empirica unknown-list",  # Artifact queries - read-only
     "empirica compliance-report",  # Compliance report - read-only
     "empirica workspace-list",
@@ -894,6 +896,9 @@ EMPIRICA_TIER2_PREFIXES = (
     "empirica preflight-submit",
     "empirica check-submit",
     "empirica postflight-submit",
+    # The kept short aliases (1.18.0 removed the unused ones; these stay): the gate never knew them (1.18.0 sweep).
+    "empirica preflight",
+    "empirica postflight",
     "empirica finding-log",
     "empirica unknown-log",
     "empirica deadend-log",
@@ -914,9 +919,7 @@ EMPIRICA_TIER2_PREFIXES = (
     "empirica goals-complete",
     "empirica goal-complete",  # Goal complete + alias
     "empirica goals-add-task",
-    "empirica goal-add-task",  # Add task + alias
     "empirica goals-complete-task",
-    "empirica goal-complete-task",  # Complete task + alias
     "empirica goals-add-dependency",
     "empirica goals-resume",  # Goal management
     "empirica goals-claim",
@@ -937,8 +940,7 @@ EMPIRICA_TIER2_PREFIXES = (
     "empirica sentinel-orchestrate",
     "empirica sentinel-load-profile",  # Sentinel management
     "empirica artifacts-generate",  # Artifact generation
-    "empirica goals-mark-stale",
-    "empirica goals-refresh",  # Goal staleness management
+    "empirica goals-mark-stale",  # Goal staleness management
     "empirica goals-prune",  # Bulk close stale/duplicate/planned goals (dry-run default)
     "empirica goals-archive",  # Archive completed goals (dry-run default; --apply mutates) — goal-lifecycle hygiene
     "empirica goals-reopen",  # Un-archive / reopen a goal — the inverse of archive/complete
@@ -1165,7 +1167,7 @@ def is_safe_empirica_command(command: str) -> bool:
     # The explicit list above cannot keep up. Measured 2026-07-27: the CLI exposes
     # 279 verbs and 41 read-only ones were absent from both tiers — so they were
     # DENIED pre-CHECK, including the whole `engagement-*` family (a peer practice
-    # hit exactly that), `session-show`, `sources-map` and `projects-list`. Reading
+    # hit exactly that), `sessions-show`, `sources-map` and `projects-list`. Reading
     # is noetic; denying a read teaches the practitioner to rubber-stamp a CHECK to
     # get at information, which corrupts the gate's meaning far more than it
     # protects anything.
@@ -1276,14 +1278,55 @@ EMPIRICA_READS_BY_NAME = (
     "empirica mailbox show",
     "empirica visibility list",  # counts and recent items by tier; read-only (gated by mistake until 2026-11-26)
     "empirica visibility show",  # one artifact's tier
+    # Ranks open work; --workload also polls the mailbox, read-only. On the tier-1 list for years, missing here, so a compound
+    # line holding it was refused outside a transaction (David 2026-12-10: "it should not be gating that").
+    "empirica goals-ready",
 )
 
 
+#: Tier-1 entries that discipline mode does NOT run freely outside a transaction: they control a listener, loop, instance
+#: or the Sentinel, switch the project, or send. Every other tier-1 entry is a read there too, derived rather than copied:
+#: two hand-kept lists had drifted until 35 of 62 tier-1 reads were refused inside a compound line (David 2026-12-10).
+DISCIPLINE_NOT_FREE_TIER1 = frozenset(
+    {
+        "empirica project-switch",
+        "empirica sentinel",
+        "empirica loop",
+        "empirica listener",
+        "empirica instance",
+        "empirica notify",
+        "empirica tui",
+        "empirica project-bootstrap",  # records session context: the decision record classes it as changing state
+    }
+)
+
+
+def _tier1_reads() -> tuple[str, ...]:
+    return tuple(p.strip() for p in EMPIRICA_TIER1_PREFIXES if p.strip() not in DISCIPLINE_NOT_FREE_TIER1)
+
+
+#: An option that turns a tier-1 read into a write (`doctor --apply` repairs): a tier-1 line carrying one is not a read.
+_TIER1_WRITE_OPTIONS = ("apply", "fix", "repair", "frontend")  # frontend: `diagnose --frontend ecodex` runs cargo check
+
+
+def _names_tier1_write_option(token: str) -> bool:
+    """argparse takes any unambiguous prefix, so `--ap` is `--apply` on doctor (1.18.4 third pass); a longer word that only
+    starts alike (`--applications`) is not one."""
+    if not token.startswith("--") or len(token) < 4:
+        return False
+    name = token[2:].split("=", 1)[0]
+    return any(option.startswith(name) for option in _TIER1_WRITE_OPTIONS)
+
+
 def empirica_command_only_reads(cmd: str) -> bool:
-    """Does this empirica command only read? Its verb's name, or one of the reads whose name does not say so."""
-    return is_read_shaped_empirica_verb(cmd) or any(
+    """Does this empirica command only read? Its verb's name, one of the reads whose name does not say so, or a tier-1 entry
+    (less the control verbs above) without a writing option."""
+    if is_read_shaped_empirica_verb(cmd) or any(
         cmd == prefix or cmd.startswith(prefix + " ") for prefix in EMPIRICA_READS_BY_NAME
-    )
+    ):
+        return True
+    writes = any(_names_tier1_write_option(t) for t in cmd.split()[2:])
+    return not writes and any(cmd == prefix or cmd.startswith(prefix + " ") for prefix in _tier1_reads())
 
 
 def empirica_command_free_in_discipline(cmd: str) -> bool:
@@ -1588,13 +1631,10 @@ _RECOVERY_MEASUREMENT_PREFIXES = (
     "empirica goals-create",
     "empirica goal-create",
     "empirica goals-add-task",
-    "empirica goal-add-task",
     "empirica goals-complete",
     "empirica goal-complete",
     "empirica goals-complete-task",
-    "empirica goal-complete-task",
     "empirica goals-list",
-    "empirica goal-list",
     # Recovery / self-heal — must run even from a stale-gated box.
     "empirica doctor",
     "empirica diagnose",

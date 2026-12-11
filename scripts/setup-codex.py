@@ -102,8 +102,6 @@ SKILLS: dict[str, tuple[str, str]] = {
     "epistemic-editing": ("skip", "ships a galley.py renderer and config; not run under codex"),
     "inbox-listener": ("skip", "arms a Monitor listener; ecodex's native ntfy listener replaces it"),
     "loop-cron": ("skip", "drives /loop and CronCreate, which codex does not have"),
-    "message-cleanup": ("skip", "removed from core in 1.18 (now `empirica message-cleanup`)"),
-    "services-audit-cron": ("skip", "removed from core in 1.18"),
     "services-auditor": ("skip", "schedules itself with /loop; the scan is `empirica scan --explain`"),
 }
 # Bundled skills that core does not have.

@@ -108,7 +108,7 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           repository: EmpiricaAI/empirica
-          ref: cb6e1c83bd0bf6ab06a67555b2711c7da571fa04  # v1.17.21 (the commit, not the tag object), matches empiricaVendorCommit
+          ref: df345ac2173a1ec315f9759fa924293ed0ad8f06  # v1.18.5 (the commit, not the tag object), matches empiricaVendorCommit
           path: empirica-core
           persist-credentials: false
 

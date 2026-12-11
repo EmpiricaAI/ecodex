@@ -17,6 +17,7 @@ The re-grounding action depends on WHERE in the cycle compact occurred.
 
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime
@@ -385,6 +386,10 @@ def _validate_snapshot_transaction(
         )
 
     tx = active_transaction if isinstance(active_transaction, dict) else None
+    if tx and tx.get("status") != "open":
+        # A snapshot that already says closed is not an active transaction: passed through, the block printed 'Status: closed'
+        # beside 'This transaction is still open' (2026-12-10).
+        tx = None
     if tx and tx.get("status") == "open":
         verdict = None
         try:
@@ -1207,6 +1212,56 @@ def _create_session_and_bootstrap(ai_id: str, project_id: str | None = None) -> 
     return result
 
 
+_TASK_SUMMARY = re.compile(r"<summary>(.*?)(?:</summary>|$)", re.S)  # the snapshot caps last_task at 500 characters
+_PROPOSAL_TITLE = re.compile(r'"proposal_title":\s*"((?:[^"\\]|\\.)*)')
+
+
+def _readable_last_task(text) -> str:
+    """The last task as a person would say it. A harness task notification arrives as raw markup and JSON (2026-12-10: the
+    block showed a truncated '<task-notification><task-id>...' line); its summary and proposal title say what it was."""
+    text = str(text or "").strip()
+    if "<task-notification>" not in text:
+        return text
+    parts = [m.group(1).strip() for m in _TASK_SUMMARY.finditer(text)][:1]
+    title = [m.group(1).replace('\\"', '"').strip() for m in _PROPOSAL_TITLE.finditer(text)][:1]
+    parts += [t for t in title if t and not any(t in p for p in parts)]
+    return " — ".join(p for p in parts if p) or "a background task notification"
+
+
+def _focus_or_workload(dynamic_context: dict, epistemic_focus: str) -> str:
+    """The workload's top actionable items, followed by the relevance-ranked focus and whatever bootstrap context was appended
+    to it (goal 7882d4a3). Only the focus when the workload cannot be read here."""
+    try:
+        from empirica.core.workload import rank, top_actionable
+        from empirica.data.session_database import SessionDatabase
+        from empirica.data.workload_items import collect
+
+        project_id = (dynamic_context.get("session_context") or {}).get("project_id")
+        if not project_id:
+            return epistemic_focus
+        db = SessionDatabase()
+        try:
+            root = (
+                dynamic_context.get("project_path") or os.getcwd()
+            )  # a release-tagged due date fires only with the repository
+            ranked = top_actionable(rank(collect(db.conn, project_id, root=str(root))))
+        finally:
+            db.close()
+    except Exception:
+        return epistemic_focus
+    if not ranked:
+        return epistemic_focus
+    # The workload says what to do; the focus (and, after a new session, the bootstrap breadcrumbs appended to it) says what
+    # is known about the work. Both, in that order: 2e066f36a replaced the second with the first, and David caught it.
+    lines = ["## WORKLOAD (top actionable; `empirica goals-ready --workload` lists all, messages included)", ""]
+    for r in ranked:
+        active = r["action"] == "later" and r.get("status") == "in_progress"
+        label, reason = ("in progress", "") if active else (r["action"], (r.get("reasons") or [""])[0])
+        tail = f" ({reason})" if reason else ""
+        lines.append(f"- {label}: {r.get('kind')} {str(r.get('id'))[:8]} {str(r.get('title') or '')[:90]}{tail}")
+    return "\n".join(lines) + ("\n\n" + epistemic_focus if epistemic_focus else "")
+
+
 def _generate_new_session_prompt(
     pre_vectors: dict, dynamic_context: dict, old_session_id: str, ai_id: str, session_bootstrap: dict | None = None
 ) -> str:
@@ -1262,7 +1317,7 @@ def _generate_new_session_prompt(
 
     # Include last task and calibration if available
     last_task = dynamic_context.get("last_task", "")
-    last_task_section = f"\n**Last task:** {last_task}\n" if last_task else ""
+    last_task_section = f"\n**Last task:** {_readable_last_task(last_task)}\n" if last_task else ""
 
     calibration = dynamic_context.get("calibration_biases", "")
     calibration_section = f"\n{calibration}\n" if calibration else ""
@@ -1280,7 +1335,7 @@ Compaction is routine + lossless — the durable layer carries what matters; the
 
 **Pre-compact (historical):** know={pre_know} · uncertainty={pre_unc}
 {last_task_section}{temporal_trail}
-{epistemic_focus}{calibration_section}
+{_focus_or_workload(dynamic_context, epistemic_focus)}{calibration_section}
 
 ### Memory
 {memory_text}
@@ -1296,7 +1351,7 @@ Compaction is routine + lossless — the durable layer carries what matters; the
 
 **Pre-compact (historical):** know={pre_know} · uncertainty={pre_unc}
 {last_task_section}{temporal_trail}
-{epistemic_focus}{calibration_section}
+{_focus_or_workload(dynamic_context, epistemic_focus)}{calibration_section}
 
 → `session-create --ai-id {ai_id}` → `project-bootstrap --session-id <new>` → PREFLIGHT, calibrated to your state *after* bootstrap.
 """
@@ -1445,7 +1500,7 @@ def _generate_transaction_continue_prompt(pre_vectors: dict, dynamic_context: di
 
     # Include last task and calibration if available
     last_task = dynamic_context.get("last_task", "")
-    last_task_section = f"\n**Last task:** {last_task}\n" if last_task else ""
+    last_task_section = f"\n**Last task:** {_readable_last_task(last_task)}\n" if last_task else ""
 
     calibration = dynamic_context.get("calibration_biases", "")
     calibration_section = f"\n{calibration}\n" if calibration else ""
@@ -1457,8 +1512,7 @@ Your **transaction is still open**, so the measurement window carries across —
 
 **⚡ ACTIVE:** tx {tx_id}... · session {tx_session}... · {tx_project} · pre-compact know={pre_know} unc={pre_unc}
 {last_task_section}{temporal_trail}
-## EPISTEMIC FOCUS
-{epistemic_focus}
+{_focus_or_workload(dynamic_context, "## EPISTEMIC FOCUS" + chr(10) + epistemic_focus)}
 {calibration_section}
 → Continue; close with POSTFLIGHT when the task's done.
 """
@@ -1532,7 +1586,7 @@ def _generate_check_prompt(pre_vectors: dict, pre_reasoning: str, dynamic_contex
 
     # Include last task and calibration if available
     last_task = dynamic_context.get("last_task", "")
-    last_task_section = f"\n**Last task:** {last_task}\n" if last_task else ""
+    last_task_section = f"\n**Last task:** {_readable_last_task(last_task)}\n" if last_task else ""
 
     calibration = dynamic_context.get("calibration_biases", "")
     calibration_section = f"\n{calibration}\n" if calibration else ""
@@ -1543,7 +1597,7 @@ def _generate_check_prompt(pre_vectors: dict, pre_reasoning: str, dynamic_contex
 
 Compaction is routine + lossless — the durable layer carries what matters; the data below re-grounds you. Your pre-compact vectors (know={pre_know} · unc={pre_unc}) are stale — re-ground, then CHECK with fresh, honestly-lower values.
 {tx_context}{last_task_section}{temporal_trail}
-{epistemic_focus}{calibration_section}
+{_focus_or_workload(dynamic_context, epistemic_focus)}{calibration_section}
 
 → Re-ground if needed (`project-bootstrap --session-id {session_id}` / `project-search`), then CHECK (proceed = continue; investigate = load more first).
 """

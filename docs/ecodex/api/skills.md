@@ -147,7 +147,6 @@ Skipped on purpose, with the reasons recorded in `SKILLS`:
 | `agent-pipeline` | Ships scripts and prompts for tiered Agent-tool runs; not run under codex's `spawn_agent` |
 | `agent-review` | Reads Claude Code transcripts and ships scripts; needs a codex port |
 | `epistemic-editing` | Ships a `galley.py` renderer and config; not run under codex |
-| `message-cleanup`, `services-audit-cron` | Removed from core in 1.18 (the first is now `empirica message-cleanup`) |
 
 The mailbox send and poll skills belong to Cortex's bundle, not empirica's open
 plugin; asking Cortex to ship them to ecodex seats is an open request.

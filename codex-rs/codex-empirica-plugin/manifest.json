@@ -22,6 +22,6 @@
   "writableRoots": [
     "~/.empirica"
   ],
-  "empiricaVendorVersion": "1.17.21",
-  "empiricaVendorCommit": "cb6e1c83bd0b"
+  "empiricaVendorVersion": "1.18.5",
+  "empiricaVendorCommit": "df345ac2173a"
 }
