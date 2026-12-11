@@ -26,6 +26,9 @@ fn main() -> anyhow::Result<()> {
     arg0_dispatch_or_else(|arg0_paths: Arg0DispatchPaths| async move {
         let top_cli = TopCli::parse();
         let mut inner = top_cli.inner;
+        inner.shared.override_usage =
+            codex_utils_cli::OverrideUsage::capture(&top_cli.config_overrides)
+                .map_err(anyhow::Error::msg)?;
         inner
             .config_overrides
             .raw_overrides

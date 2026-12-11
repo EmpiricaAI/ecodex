@@ -99,7 +99,10 @@ async fn run(engine: &ClaudeHooksEngine, event: HookEventName) -> (bool, Vec<Hoo
                     tool_name: "Bash".to_string(),
                     matcher_aliases: Vec::new(),
                     tool_use_id: "call".to_string(),
+                    parent_tool_use_id: None,
+                    tool_target_is_remote: None,
                     tool_input: json!({ "command": "echo hello" }),
+                    review_only: false,
                 })
                 .await;
             assert_eq!(outcome.updated_input, None);
@@ -144,6 +147,8 @@ async fn run(engine: &ClaudeHooksEngine, event: HookEventName) -> (bool, Vec<Hoo
                     tool_name: "Bash".to_string(),
                     matcher_aliases: Vec::new(),
                     tool_use_id: "call".to_string(),
+                    parent_tool_use_id: None,
+                    tool_target_is_remote: None,
                     tool_input: json!({"command": "echo hello"}),
                     tool_response: json!("hello"),
                 })

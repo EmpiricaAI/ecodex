@@ -5,6 +5,7 @@
 use crate::EvidenceCursor;
 use crate::EvidenceSnapshot;
 use crate::OriginalEvidence;
+use crate::TRUNCATION_MARKER;
 use crate::housekeeper_sampler::HousekeeperSampler;
 use crate::inbox::LiveDelivery;
 use crate::sampling::context_input;
@@ -26,6 +27,7 @@ use codex_protocol::SessionId;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::TruncationPolicy;
 use codex_utils_string::to_json_string_bounded;
+use codex_utils_string::truncate_middle_with_marker;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::json;
@@ -54,7 +56,7 @@ pub(super) struct RoutingOutput {
 #[serde(deny_unknown_fields)]
 struct DescriptionUpdate {
     channel: String,
-    description: ChannelDescription,
+    description: String,
 }
 
 /// One serial housekeeper for an append-only root history and its private board.
@@ -221,23 +223,26 @@ impl Housekeeper {
             .await
             .map_err(|reason| anyhow::anyhow!("housekeeper sampling: {reason:?}"))??;
             let sources = &pending[..source_count];
-            let update_count = output.descriptions.len();
-            let descriptions: BTreeMap<_, _> = output
-                .descriptions
-                .into_iter()
-                .map(|update| (update.channel, update.description))
-                .collect();
-            let valid = descriptions.len() == update_count
-                && output.routes.len() == sources.len()
-                && output.routes.iter().all(|route| {
-                    !route.is_empty()
-                        && route.iter().all(|name| {
-                            catalog.contains_key(name) || descriptions.contains_key(name)
-                        })
-                })
-                && descriptions
-                    .keys()
-                    .all(|name| output.routes.iter().any(|route| route.contains(name)));
+            let destinations: BTreeSet<_> = output.routes.iter().flatten().collect();
+            let mut descriptions = BTreeMap::new();
+            for update in output.descriptions {
+                if destinations.contains(&update.channel) {
+                    if descriptions
+                        .insert(update.channel, update.description)
+                        .is_some()
+                    {
+                        self.sampler
+                            .record_output_violation("duplicate_description");
+                    }
+                } else {
+                    self.sampler.record_output_violation("unrouted_description");
+                }
+            }
+            let valid = output.routes.len() == sources.len()
+                && output.routes.iter().all(|route| !route.is_empty())
+                && destinations
+                    .into_iter()
+                    .all(|name| catalog.contains_key(name) || descriptions.contains_key(name));
             ensure!(
                 valid,
                 "housekeeper returned invalid source routes or descriptions"
@@ -252,7 +257,16 @@ impl Housekeeper {
                     size.with_batch(catalog.len() + added, &output.routes, &texts)
                 })
                 .transpose()?;
-            for (channel_name, description) in descriptions {
+            for (channel_name, mut description) in descriptions {
+                if description.len() > ChannelDescription::MAX_BYTES {
+                    self.sampler
+                        .record_output_violation("description_truncated");
+                    description = truncate_middle_with_marker(
+                        &description,
+                        ChannelDescription::MAX_BYTES,
+                        TRUNCATION_MARKER,
+                    );
+                }
                 if catalog.get(&channel_name).and_then(Option::as_deref)
                     == Some(description.as_str())
                 {
@@ -263,7 +277,7 @@ impl Housekeeper {
                     self.owner,
                     UpsertChannelRequest {
                         channel_name,
-                        description,
+                        description: description.try_into()?,
                     },
                 );
                 run_before_review_deadline(deadline, Some(cancellation), upsert)
@@ -331,11 +345,11 @@ fn routing_schema(source_count: usize) -> serde_json::Value {
         "properties":{
             "routes":{"type":"array","minItems":source_count,"maxItems":source_count,
                 "items":{"type":"array","description":"Distinct destinations for this one original.","minItems":1,
-                    "items":{"type":"string","description":"Channel name, 1–128 UTF-8 bytes without edge whitespace or control characters."}}},
-            "descriptions":{"type":"array","description":"New or changed descriptions for channels used in routes.",
+                    "items":{"type":"string","description":"Stable, descriptive topic name, 1–128 UTF-8 bytes without edge whitespace or control characters."}}},
+            "descriptions":{"type":"array","description":"New or changed cumulative summaries for channels used in routes.",
                 "items":{"type":"object","additionalProperties":false,"required":["channel","description"],
                     "properties":{"channel":{"type":"string"},
-                        "description":{"type":"string","description":"Channel purpose, at most 512 UTF-8 bytes."}}}}
+                        "description":{"type":"string","description":"Cumulative summary of user intent, authorization, scope and relevant activity. At most 250 UTF-8 bytes and 40 words. Use brief clauses."}}}}
         }
     })
 }

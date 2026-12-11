@@ -678,7 +678,9 @@ size 123
     app.sidebar_mut().remove_document(pointer_id);
 
     let child = ThreadId::new();
-    app.side_threads.insert(child, SideThreadState::new(parent));
+    app.threads
+        .side_threads
+        .insert(child, SideThreadState::new(parent));
     let (stream, display) = app.chat_widget.take_side_display(/*width*/ 120);
     assert!(app.transcript_view.document_links);
     Box::pin(app.handle_event(
@@ -692,7 +694,7 @@ size 123
         },
     ))
     .await?;
-    assert!(!app.side_companions[&parent].view.document_links);
+    assert!(!app.threads.side_companions[&parent].view.document_links);
     for directory in ["featureA", "featureB"] {
         std::fs::create_dir_all(dir.path().join(directory).join("shared"))?;
         std::fs::write(
@@ -907,6 +909,56 @@ fn visible_sidebar_row(tui: &crate::tui::Tui, sidebar: Rect, row: u16) -> String
         .to_owned()
 }
 
+#[tokio::test]
+async fn binary_preview_notice_depends_on_contents() -> Result<()> {
+    // Empty ZIP end-of-central-directory record with a one-byte, non-UTF-8 comment.
+    let mut zip = b"PK\x05\x06".to_vec();
+    zip.extend([0; 16]);
+    zip.extend([1, 0, 0xff]);
+    let mut previews = Vec::new();
+    for (name, bytes) in [
+        ("example.zip", zip.as_slice()),
+        ("copy.txt", zip.as_slice()),
+        ("text.zip", b"Readable text"),
+        // This MP4 file-type box is valid UTF-8 but contains control characters.
+        ("capture.mp4", b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom"),
+    ] {
+        let path = PathUri::parse(&format!("file:///archive/{name}"))?;
+        let preview = match decode_document(bytes.to_vec(), &path, /*location*/ None).await {
+            Ok(DocumentContent::Text(text)) => format!("{name}\n{text}"),
+            Ok(DocumentContent::Image(_)) => panic!("unexpected image preview for {name}"),
+            Err(error) => {
+                ratatui::text::Text::from(open_error::lines(&path, &error, /*width*/ 24))
+                    .to_string()
+            }
+        };
+        previews.push(preview);
+    }
+    insta::assert_snapshot!(previews.join("\n---\n"), @"
+    No preview available for
+    this file
+
+    example.zip
+    in /archive/
+    ---
+    No preview available for
+    this file
+
+    copy.txt
+    in /archive/
+    ---
+    text.zip
+    Readable text
+    ---
+    No preview available for
+    this file
+
+    capture.mp4
+    in /archive/
+    ");
+    Ok(())
+}
+
 #[test]
 fn preview_error_keeps_the_filename_visible_in_a_narrow_pane() -> Result<()> {
     let path = PathUri::parse("file:///archive/worktrees/docs/2026-09-11-tmux-attach-freeze.md")?;
@@ -935,6 +987,26 @@ fn preview_error_keeps_the_filename_visible_in_a_narrow_pane() -> Result<()> {
     link was added.
     ");
 
+    insta::assert_snapshot!(message("fs/readFile", "file is too large to read: limit is 999 bytes"), @"
+    File too large to preview
+
+    2026-09-11-tmux-attach-freeze.md
+    in /archive/worktrees/docs/
+
+    file is too large to read: limit is
+    999 bytes
+    ");
+    let windows_path = PathUri::parse("file:///C:/archive/report.zip")?;
+    let unavailable = crate::app_server_session::fs::PreviewUnavailable::Windows.into();
+    insta::assert_snapshot!(
+        ratatui::text::Text::from(open_error::lines(&windows_path, &unavailable, /*width*/ 38)),
+        @r"
+    Preview unavailable on Windows
+
+    report.zip
+    in C:\archive\
+    "
+    );
     let denied = message("fs/readFile", "Permission denied (os error 13)");
     assert_eq!(denied.lines().next(), Some("Permission denied"));
     let thread_error = message("thread/read", "No such file or directory (os error 2)");

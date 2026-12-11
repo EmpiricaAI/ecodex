@@ -23,7 +23,7 @@ impl App {
             update_session(session);
         }
 
-        if let Some(channel) = self.thread_event_channels.get(&active_thread_id) {
+        if let Some(channel) = self.threads.thread_event_channels.get(&active_thread_id) {
             let mut store = channel.store.lock().await;
             if let Some(session) = store.session.as_mut() {
                 update_session(session);
@@ -62,7 +62,7 @@ impl App {
             update_session(session);
         }
 
-        if let Some(channel) = self.thread_event_channels.get(&active_thread_id) {
+        if let Some(channel) = self.threads.thread_event_channels.get(&active_thread_id) {
             let mut store = channel.store.lock().await;
             if let Some(session) = store.session.as_mut() {
                 update_session(session);
@@ -85,7 +85,7 @@ impl App {
                 // thread-scoped state from the currently active session.
                 session.thread_settings_confirmed = false;
                 session.confirmed_permissions = None;
-                session.primary_environment_cwd = None;
+                session.default_environment_cwd = None;
                 session.collaboration_mode = None;
                 session.daybreak_enabled = false;
             }
@@ -95,7 +95,7 @@ impl App {
                 read_only_history: true,
                 thread_settings_confirmed: false,
                 confirmed_permissions: None,
-                primary_environment_cwd: None,
+                default_environment_cwd: None,
                 daybreak_enabled: false,
                 windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
                 thread_id,
@@ -129,8 +129,8 @@ impl App {
             }
         };
         if let Some(environments) = &thread.environments {
-            session.primary_environment_cwd =
-                crate::session_state::primary_environment_cwd(environments);
+            session.default_environment_cwd =
+                crate::session_state::default_environment_cwd(environments);
         }
         session.windows_sandbox_host =
             crate::windows_sandbox::host_from_environments(thread.environments.as_deref());
@@ -208,7 +208,7 @@ mod tests {
                     roots: vec![cwd.abs().into()],
                 },
             )),
-            primary_environment_cwd: None,
+            default_environment_cwd: None,
             daybreak_enabled: false,
             windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
             thread_id,
@@ -250,7 +250,7 @@ mod tests {
         app.primary_thread_id = Some(main_thread_id);
         app.active_thread_id = Some(main_thread_id);
         app.primary_session_configured = Some(main_session.clone());
-        app.thread_event_channels.insert(
+        app.threads.thread_event_channels.insert(
             main_thread_id,
             ThreadEventChannel::new_with_session(
                 /*capacity*/ 4,
@@ -258,7 +258,7 @@ mod tests {
                 Vec::new(),
             ),
         );
-        app.thread_event_channels.insert(
+        app.threads.thread_event_channels.insert(
             side_thread_id,
             ThreadEventChannel::new_with_session(
                 /*capacity*/ 4,
@@ -266,7 +266,8 @@ mod tests {
                 Vec::new(),
             ),
         );
-        app.side_threads
+        app.threads
+            .side_threads
             .insert(side_thread_id, SideThreadState::new(main_thread_id));
         app.config.permissions.approval_policy =
             codex_config::Constrained::allow_any(AskForApproval::OnRequest.to_core());
@@ -302,6 +303,7 @@ mod tests {
         );
 
         let main_store_session = app
+            .threads
             .thread_event_channels
             .get(&main_thread_id)
             .expect("main thread channel")
@@ -313,6 +315,7 @@ mod tests {
         assert_eq!(main_store_session, Some(expected_main_session));
 
         let side_store_session = app
+            .threads
             .thread_event_channels
             .get(&side_thread_id)
             .expect("side thread channel")
@@ -359,7 +362,7 @@ mod tests {
         app.primary_thread_id = Some(thread_id);
         app.active_thread_id = Some(thread_id);
         app.primary_session_configured = Some(session.clone());
-        app.thread_event_channels.insert(
+        app.threads.thread_event_channels.insert(
             thread_id,
             ThreadEventChannel::new_with_session(/*capacity*/ 4, session.clone(), Vec::new()),
         );
@@ -381,6 +384,7 @@ mod tests {
         );
 
         let store_session = app
+            .threads
             .thread_event_channels
             .get(&thread_id)
             .expect("thread channel")
@@ -405,7 +409,7 @@ mod tests {
         app.primary_thread_id = Some(thread_id);
         app.active_thread_id = Some(thread_id);
         app.primary_session_configured = Some(session.clone());
-        app.thread_event_channels.insert(
+        app.threads.thread_event_channels.insert(
             thread_id,
             ThreadEventChannel::new_with_session(/*capacity*/ 4, session.clone(), Vec::new()),
         );
@@ -425,6 +429,7 @@ mod tests {
         );
 
         let store_session = app
+            .threads
             .thread_event_channels
             .get(&thread_id)
             .expect("thread channel")
@@ -528,7 +533,7 @@ mod tests {
         )
         .await
         .expect("thread started");
-        let store = app.thread_event_channels[&read_thread_id]
+        let store = app.threads.thread_event_channels[&read_thread_id]
             .store
             .lock()
             .await;

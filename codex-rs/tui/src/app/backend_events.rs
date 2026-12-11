@@ -33,6 +33,15 @@ impl App {
                 AppServerEvent::ServerNotification(notification) => Some(notification.as_ref()),
                 _ => None,
             };
+            if let Some(ServerNotification::ServerRequestResolved(resolved)) = notification
+                && let Some(task) = self
+                    .threads
+                    .dynamic_tool_tasks
+                    .remove(&(event.backend_id, resolved.request_id.clone()))
+                && let Some(job) = task.task
+            {
+                job.abort();
+            }
             let lifecycle_changed = matches!(
                 notification,
                 Some(
@@ -55,6 +64,40 @@ impl App {
                 && let ServerNotificationThreadTarget::Thread(thread_id) =
                     server_notification_thread_target(notification)
             {
+                if self.backend_registry.owner(thread_id) == Some(event.backend_id)
+                    && let ServerNotification::ServerRequestResolved(resolved) = notification
+                {
+                    if let Some(requests) = self
+                        .threads
+                        .overview
+                        .dispatched_requests
+                        .get_mut(&thread_id)
+                    {
+                        requests.retain(|request| request.request.id() != &resolved.request_id);
+                    }
+                    self.threads
+                        .pending_app_server_requests
+                        .resolve_notification(&resolved.thread_id, &resolved.request_id);
+                    if let Some(channel) = self.threads.thread_event_channels.get(&thread_id) {
+                        channel
+                            .store
+                            .lock()
+                            .await
+                            .push_notification_ref(notification);
+                    }
+                    self.repaint_agents_overview();
+                }
+                if self.backend_registry.owner(thread_id) == Some(event.backend_id)
+                    && let Some((_, sender)) =
+                        self.threads.temporary_structured_requests.get(&thread_id)
+                    && matches!(
+                        notification,
+                        ServerNotification::ItemCompleted(_) | ServerNotification::TurnCompleted(_)
+                    )
+                {
+                    let _ = sender.send(notification.clone());
+                    return;
+                }
                 if self.observe_side_chat_notification(
                     app_server,
                     notification,
@@ -116,7 +159,7 @@ impl App {
         {
             self.track_agents_overview_notification(notification);
             self.repaint_agents_overview();
-            if status_changed && matches!(self.agents_overview.threads.get(&id), Some(Some(_))) {
+            if status_changed && matches!(self.threads.overview.threads.get(&id), Some(Some(_))) {
                 return;
             }
         }

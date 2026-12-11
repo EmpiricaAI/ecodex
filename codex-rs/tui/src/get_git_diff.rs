@@ -1,9 +1,5 @@
-//! Utility to compute the current Git diff for the working directory.
-//!
-//! The implementation mirrors the behaviour of the TypeScript version in
-//! `codex-cli`: it returns the diff for tracked changes as well as any
-//! untracked files. When the current directory is not inside a Git
-//! repository, the function returns `Ok((false, String::new()))`.
+//! Collect staged, unstaged, and untracked patches relative to the worktree root for `/diff`.
+//! Both comparisons are needed even when the working tree matches the last commit.
 
 use std::path::Path;
 use std::time::Duration;
@@ -13,14 +9,36 @@ use crate::workspace_command::WorkspaceCommandExecutor;
 use crate::workspace_command::WorkspaceCommandOutput;
 use codex_git_utils::FsmonitorOverride;
 use codex_git_utils::FsmonitorProbeRunner;
+use codex_git_utils::decode_git_path;
 use codex_git_utils::detect_fsmonitor_override;
 
+const DIFF_ARGS: &[&str] = &[
+    "diff",
+    "--no-textconv",
+    "--no-ext-diff",
+    "--submodule=short",
+    "--ignore-submodules=dirty",
+    "--color",
+];
 const DIFF_COMMAND_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 30);
 const DISABLE_HOOKS_CONFIG: &str = if cfg!(windows) {
     "core.hooksPath=NUL"
 } else {
     "core.hooksPath=/dev/null"
 };
+const WORKTREE_PROBE: &[&str] = &[
+    "rev-parse",
+    "--is-inside-work-tree",
+    "--show-cdup",
+    "--absolute-git-dir",
+];
+const UNTRACKED_LIST: &[&str] = &[
+    "-c",
+    "core.quotePath=true",
+    "ls-files",
+    "--others",
+    "--exclude-standard",
+];
 const EXECUTABLE_FILTER_CONFIG_PATTERN: &str = r"^filter\..*\.(clean|process)$";
 
 // `/diff` may execute Git through a remote workspace, so git-utils owns the
@@ -29,20 +47,21 @@ const EXECUTABLE_FILTER_CONFIG_PATTERN: &str = r"^filter\..*\.(clean|process)$";
 struct DiffCommands<'a> {
     runner: &'a dyn WorkspaceCommandExecutor,
     cwd: &'a Path,
+    root_args: Vec<String>,
     permission_profile: Option<&'a str>,
 }
 
 impl DiffCommands<'_> {
     fn command(&self, argv: impl IntoIterator<Item = impl Into<String>>) -> WorkspaceCommand {
-        let mut command = WorkspaceCommand::new(argv, self.cwd.to_path_buf());
+        // Keep Git local regardless of the session's network permissions. Deny all
+        // transports for older Git versions that ignore GIT_NO_LAZY_FETCH.
+        let mut command = WorkspaceCommand::new(argv, self.cwd.to_path_buf())
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_ALLOW_PROTOCOL", "");
+        // Keep the session cwd for permission resolution. Only Git changes directory.
+        command.argv.splice(1..1, self.root_args.iter().cloned());
         if let Some(profile) = self.permission_profile {
             command.permission_profile = Some(profile.to_owned());
-            // A thread profile can grant network access outside the application's
-            // destination policy. Keep Git local even on older versions that
-            // ignore GIT_NO_LAZY_FETCH by denying all transport protocols.
-            command = command
-                .env("GIT_NO_LAZY_FETCH", "1")
-                .env("GIT_ALLOW_PROTOCOL", "");
         }
         command
     }
@@ -83,60 +102,51 @@ pub(crate) async fn get_git_diff(
     let mut commands = DiffCommands {
         runner,
         cwd,
+        root_args: Vec::new(),
         permission_profile,
     };
-    // First check if we are inside a Git repository.
-    if !inside_git_repo(&commands).await? {
+    let Some(root_args) = worktree_root_args(&commands).await? else {
         return Ok((false, String::new()));
-    }
+    };
+    commands.root_args = root_args;
 
     // Probe once per `/diff` and reuse the result for all subsequent Git commands.
     let fsmonitor = detect_fsmonitor_override(&mut commands).await;
 
     // Keep `/diff` informational: repository configuration must not select executable diff helpers.
     let diff_config_overrides = diff_filter_config_overrides(&commands, fsmonitor).await?;
-    let (tracked_diff_res, untracked_output_res) = tokio::join!(
-        run_git_capture_diff(
-            &commands,
-            fsmonitor,
-            &diff_config_overrides,
-            &[
-                "diff",
-                "--no-textconv",
-                "--no-ext-diff",
-                "--submodule=short",
-                "--ignore-submodules=dirty",
-                "--color",
-            ]
-        ),
-        run_git_capture_stdout(
-            &commands,
-            fsmonitor,
-            &["ls-files", "--others", "--exclude-standard", "-z"]
-        ),
+    let (unstaged, staged, untracked) = tokio::join!(
+        run_git_capture_diff(&commands, fsmonitor, &diff_config_overrides, &[]),
+        run_git_capture_diff(&commands, fsmonitor, &diff_config_overrides, &["--cached"]),
+        run_git_capture_stdout(&commands, fsmonitor, UNTRACKED_LIST),
     );
-    let mut diff = tracked_diff_res?.stdout;
-    let untracked_output = untracked_output_res?;
+    let mut working_tree = unstaged?.stdout;
+    let untracked_output = untracked?;
 
     let mut warnings = String::new();
-    for file in untracked_output.split_terminator('\0') {
+    // A partial clone may lack a HEAD blob needed only for the staged comparison.
+    let staged = match staged {
+        Ok(output) => output.stdout,
+        Err(_) => {
+            warnings.push_str("Warning: incomplete diff. Staged changes are unavailable.\n");
+            String::new()
+        }
+    };
+    // The workspace runner decodes stdout as text. Keep the listing ASCII
+    // until each pathname can be decoded independently and without loss.
+    for line in untracked_output.lines() {
+        let Some(file) = decode_git_path(line) else {
+            warnings.push_str(&format!(
+                "Warning: incomplete diff. Unsupported untracked path {line}.\n"
+            ));
+            continue;
+        };
         // Git lists untracked nested repositories as directories.
         if file.ends_with('/') {
             continue;
         }
-        let args = [
-            "diff",
-            "--no-textconv",
-            "--no-ext-diff",
-            "--submodule=short",
-            "--ignore-submodules=dirty",
-            "--color",
-            "--no-index",
-            "--",
-            // Git recognizes /dev/null even on Windows. The workspace may be remote.
-            "/dev/null",
-            file,
-        ];
+        // Git recognizes /dev/null even on Windows. The workspace may be remote.
+        let args = ["--no-index", "--", "/dev/null", &file];
         let output =
             run_git_capture_diff(&commands, fsmonitor, &diff_config_overrides, &args).await?;
         // An input can disappear between ls-files and diff. Keep the other patches visible.
@@ -145,11 +155,25 @@ pub(crate) async fn get_git_diff(
                 "Warning: incomplete diff. Could not compare {file:?}.\n"
             ));
         }
-        diff.push_str(&output.stdout);
+        working_tree.push_str(&output.stdout);
     }
 
+    let mut diff = format_diff(&staged, working_tree);
     diff.insert_str(0, &warnings);
     Ok((true, diff))
+}
+
+pub(crate) fn format_diff(staged: &str, working_tree: String) -> String {
+    if staged.is_empty() {
+        return working_tree;
+    }
+
+    let mut diff = format!("\x1b[1mStaged\x1b[0m\n{staged}");
+    if !working_tree.is_empty() {
+        diff.push_str("\n\x1b[1mUnstaged and untracked\x1b[0m\n");
+        diff.push_str(&working_tree);
+    }
+    diff
 }
 
 /// Helper that executes `git` with the given `args` and returns `stdout` as a
@@ -177,7 +201,8 @@ async fn run_git_capture_diff(
     config_overrides: &[(String, String)],
     args: &[&str],
 ) -> Result<WorkspaceCommandOutput, String> {
-    let output = run_git_command(commands, fsmonitor, config_overrides, args).await?;
+    let args = [DIFF_ARGS, args].concat();
+    let output = run_git_command(commands, fsmonitor, config_overrides, &args).await?;
     if output.success() || output.exit_code == 1 {
         Ok(output)
     } else {
@@ -233,17 +258,13 @@ async fn diff_filter_config_overrides(
         .collect())
 }
 
-/// Determine if the current directory is inside a Git repository.
-async fn inside_git_repo(commands: &DiffCommands<'_>) -> Result<bool, String> {
+/// Pin the discovered repository when changing Git's directory. Relative
+/// GIT_DIR and GIT_WORK_TREE would otherwise be reinterpreted after -C.
+async fn worktree_root_args(commands: &DiffCommands<'_>) -> Result<Option<Vec<String>>, String> {
     // `rev-parse` does not inspect the worktree, and probing before this check
     // would also run extra Git commands outside repositories.
-    let output = run_git_command(
-        commands,
-        FsmonitorOverride::Disabled,
-        &[],
-        &["rev-parse", "--is-inside-work-tree"],
-    )
-    .await?;
+    let output =
+        run_git_command(commands, FsmonitorOverride::Disabled, &[], WORKTREE_PROBE).await?;
     // Exit 128 also covers inaccessible worktree metadata. Recognize the
     // ordinary discovery miss and preserve other (including localized) diagnostics.
     let stderr = output.stderr.trim_end();
@@ -257,7 +278,27 @@ async fn inside_git_repo(commands: &DiffCommands<'_>) -> Result<bool, String> {
             output.exit_code,
         ));
     }
-    Ok(output.success())
+    let mut fields = output.stdout.splitn(3, '\n');
+    if !output.success() || fields.next() != Some("true") {
+        return Ok(None);
+    }
+    let Some(root) = fields.next() else {
+        return Err("git rev-parse did not return the worktree root".to_string());
+    };
+    if root.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let git_dir = fields
+        .next()
+        .and_then(|dir| dir.strip_suffix('\n'))
+        .filter(|dir| !dir.is_empty())
+        .ok_or_else(|| "git rev-parse did not return the Git directory".to_string())?;
+    Ok(Some(vec![
+        "-C".to_string(),
+        root.to_string(),
+        format!("--git-dir={git_dir}"),
+        "--work-tree=.".to_string(),
+    ]))
 }
 
 async fn run_git_command(
@@ -303,14 +344,22 @@ mod tests {
     use pretty_assertions::assert_eq;
     use std::collections::HashMap;
     use std::collections::VecDeque;
-    #[cfg(unix)]
     use std::fs;
     use std::future::Future;
     use std::path::PathBuf;
     use std::pin::Pin;
-    #[cfg(unix)]
     use std::process::Command as ProcessCommand;
     use std::sync::Mutex;
+
+    const STAGED_ARGS: &[&str] = &[
+        "diff",
+        "--no-textconv",
+        "--no-ext-diff",
+        "--submodule=short",
+        "--ignore-submodules=dirty",
+        "--color",
+        "--cached",
+    ];
 
     #[tokio::test]
     async fn diff_profile_after_live_reattachment() -> color_eyre::Result<()> {
@@ -382,10 +431,7 @@ mod tests {
     async fn get_git_diff_returns_not_git_for_non_git_cwd() {
         let cwd = PathBuf::from("/workspace");
         let mut probe = response(
-            git_command(
-                FsmonitorOverride::Disabled,
-                &["rev-parse", "--is-inside-work-tree"],
-            ),
+            git_command(FsmonitorOverride::Disabled, WORKTREE_PROBE),
             /*exit_code*/ 128,
             "",
         );
@@ -401,10 +447,7 @@ mod tests {
     #[tokio::test]
     async fn get_git_diff_preserves_profiled_worktree_discovery_errors() {
         let mut probe = response(
-            git_command(
-                FsmonitorOverride::Disabled,
-                &["rev-parse", "--is-inside-work-tree"],
-            ),
+            git_command(FsmonitorOverride::Disabled, WORKTREE_PROBE),
             /*exit_code*/ 128,
             "",
         );
@@ -425,12 +468,9 @@ mod tests {
         let cwd = PathBuf::from("/workspace");
         let runner = FakeRunner::new(vec![
             response(
-                git_command(
-                    FsmonitorOverride::Disabled,
-                    &["rev-parse", "--is-inside-work-tree"],
-                ),
+                git_command(FsmonitorOverride::Disabled, WORKTREE_PROBE),
                 /*exit_code*/ 0,
-                "true\n",
+                "true\n\n/workspace/.git\n",
             ),
             response(
                 git_probe_command(&["config", "--null", "--get", "core.fsmonitor"]),
@@ -480,12 +520,14 @@ mod tests {
                 "tracked\n",
             ),
             response(
-                git_command(
-                    FsmonitorOverride::Disabled,
-                    &["ls-files", "--others", "--exclude-standard", "-z"],
-                ),
+                git_command(FsmonitorOverride::Disabled, STAGED_ARGS),
+                /*exit_code*/ 128,
+                "",
+            ),
+            response(
+                git_command(FsmonitorOverride::Disabled, UNTRACKED_LIST),
                 /*exit_code*/ 0,
-                "new.txt\0",
+                "new.txt\n",
             ),
             response(
                 git_command(
@@ -510,7 +552,13 @@ mod tests {
 
         let result = get_git_diff(&runner, &cwd, Some(":workspace")).await;
 
-        assert_eq!(result, Ok((true, "tracked\nuntracked\n".to_string())));
+        let (is_repo, diff) = result.expect("show readable patches even if staged changes fail");
+        assert!(is_repo);
+        insta::assert_snapshot!(diff, @r#"
+        Warning: incomplete diff. Staged changes are unavailable.
+        tracked
+        untracked
+        "#);
         let commands = runner.commands();
         assert_command_metadata(&commands, &cwd);
         assert!(
@@ -519,7 +567,8 @@ mod tests {
                 .all(|command| command.permission_profile.as_deref() == Some(":workspace"))
         );
         assert_eq!(commands[4].env, filter_override_env("filter.evil"));
-        assert_eq!(commands[6].env, filter_override_env("filter.evil"));
+        assert_eq!(commands[5].env, filter_override_env("filter.evil"));
+        assert_eq!(commands[7].env, filter_override_env("filter.evil"));
     }
 
     #[tokio::test]
@@ -544,16 +593,13 @@ mod tests {
         };
         let mut missing = response(untracked("gone.txt"), /*exit_code*/ 1, "");
         missing.output.stderr = "error: Could not access 'gone.txt'\n".into();
-        let mut patch = response(untracked("new.txt"), /*exit_code*/ 1, "untracked\n");
+        let mut patch = response(untracked("bad-é"), /*exit_code*/ 1, "untracked\n");
         patch.output.stderr = "warning: LF will be replaced by CRLF\n".into();
         let runner = FakeRunner::new(vec![
             response(
-                git_command(
-                    FsmonitorOverride::Disabled,
-                    &["rev-parse", "--is-inside-work-tree"],
-                ),
+                git_command(FsmonitorOverride::Disabled, WORKTREE_PROBE),
                 /*exit_code*/ 0,
-                "true\n",
+                "true\n\n/workspace/.git\n",
             ),
             response(
                 git_probe_command(&["config", "--null", "--get", "core.fsmonitor"]),
@@ -595,12 +641,14 @@ mod tests {
                 "tracked\n",
             ),
             response(
-                git_command(
-                    FsmonitorOverride::BuiltIn,
-                    &["ls-files", "--others", "--exclude-standard", "-z"],
-                ),
+                git_command(FsmonitorOverride::BuiltIn, STAGED_ARGS),
                 /*exit_code*/ 0,
-                "gone.txt\0new.txt\0",
+                "ready\n",
+            ),
+            response(
+                git_command(FsmonitorOverride::BuiltIn, UNTRACKED_LIST),
+                /*exit_code*/ 0,
+                "gone.txt\n\"bad-\\351\"\n\"bad-\\303\\251\"\n",
             ),
             missing,
             patch,
@@ -610,8 +658,13 @@ mod tests {
             .await
             .expect("show remaining patches");
         assert!(is_repo);
-        insta::assert_snapshot!(diff, @r#"
+        insta::assert_snapshot!(codex_ansi_escape::ansi_escape(&diff).to_string(), @r#"
         Warning: incomplete diff. Could not compare "gone.txt".
+        Warning: incomplete diff. Unsupported untracked path "bad-\351".
+        Staged
+        ready
+
+        Unstaged and untracked
         tracked
         untracked
         "#);
@@ -623,12 +676,9 @@ mod tests {
         let cwd = PathBuf::from("/workspace");
         let runner = FakeRunner::new(vec![
             response(
-                git_command(
-                    FsmonitorOverride::Disabled,
-                    &["rev-parse", "--is-inside-work-tree"],
-                ),
+                git_command(FsmonitorOverride::Disabled, WORKTREE_PROBE),
                 /*exit_code*/ 0,
-                "true\n",
+                "true\n\n/workspace/.git\n",
             ),
             response(
                 git_probe_command(&["config", "--null", "--get", "core.fsmonitor"]),
@@ -665,10 +715,12 @@ mod tests {
                 "tracked\n",
             ),
             response(
-                git_command(
-                    FsmonitorOverride::Disabled,
-                    &["ls-files", "--others", "--exclude-standard", "-z"],
-                ),
+                git_command(FsmonitorOverride::Disabled, STAGED_ARGS),
+                /*exit_code*/ 0,
+                "",
+            ),
+            response(
+                git_command(FsmonitorOverride::Disabled, UNTRACKED_LIST),
                 /*exit_code*/ 0,
                 "",
             ),
@@ -685,12 +737,9 @@ mod tests {
         let cwd = PathBuf::from("/workspace");
         let runner = FakeRunner::new(vec![
             response(
-                git_command(
-                    FsmonitorOverride::Disabled,
-                    &["rev-parse", "--is-inside-work-tree"],
-                ),
+                git_command(FsmonitorOverride::Disabled, WORKTREE_PROBE),
                 /*exit_code*/ 0,
-                "true\n",
+                "true\n\n/workspace/.git\n",
             ),
             response(
                 git_probe_command(&["config", "--null", "--get", "core.fsmonitor"]),
@@ -727,10 +776,12 @@ mod tests {
                 "",
             ),
             response(
-                git_command(
-                    FsmonitorOverride::Disabled,
-                    &["ls-files", "--others", "--exclude-standard", "-z"],
-                ),
+                git_command(FsmonitorOverride::Disabled, STAGED_ARGS),
+                /*exit_code*/ 0,
+                "",
+            ),
+            response(
+                git_command(FsmonitorOverride::Disabled, UNTRACKED_LIST),
                 /*exit_code*/ 0,
                 "",
             ),
@@ -747,9 +798,106 @@ mod tests {
         assert_command_metadata(&runner.commands(), &cwd);
     }
 
+    #[tokio::test]
+    async fn staged_changes_remain_visible_when_reversed_in_the_working_tree() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let repo = tempdir.path();
+        run_git_setup(repo, &["init", "-q"]);
+        run_git_setup(repo, &["config", "user.name", "test"]);
+        run_git_setup(repo, &["config", "user.email", "test@example.com"]);
+        let diff = || async {
+            let (_, text) = get_git_diff(&LOCAL_RUNNER, repo, /*permission_profile*/ None)
+                .await
+                .unwrap();
+            codex_ansi_escape::ansi_escape(text.trim_end()).to_string()
+        };
+
+        fs::write(repo.join("tracked.txt"), "before\n").unwrap();
+        run_git_setup(repo, &["add", "tracked.txt"]);
+        assert!(diff().await.contains("+before"));
+        run_git_setup(repo, &["commit", "--no-gpg-sign", "-qm", "initial"]);
+
+        fs::write(repo.join("tracked.txt"), "after\n").unwrap();
+        fs::write(repo.join("new.txt"), "new file\n").unwrap();
+        run_git_setup(repo, &["add", "tracked.txt", "new.txt"]);
+        let staged = diff().await;
+        assert!(staged.starts_with("Staged\n"));
+        assert!(staged.contains("+new file"));
+        assert!(staged.contains("-before\n+after"));
+
+        fs::write(repo.join("tracked.txt"), "before\n").unwrap();
+        let mixed = diff().await;
+        let (committing, remaining) = mixed.split_once("\n\nUnstaged and untracked\n").unwrap();
+        assert_eq!(committing, staged);
+        assert!(remaining.contains("-after\n+before"));
+    }
+
     #[cfg(unix)]
     #[tokio::test]
-    async fn get_git_diff_with_thread_permissions_does_not_fetch_missing_blobs() {
+    async fn subdirectory_diff_matches_worktree_root() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        // The directory prefix must survive untracked path parsing verbatim.
+        let src = root.join(" src");
+        fs::create_dir(&src).unwrap();
+        run_git_setup(root, &["init", "-q"]);
+        run_git_setup(root, &["config", "diff.relative", "true"]);
+        run_git_setup(root, &["config", "core.quotePath", "false"]);
+        fs::write(root.join("same.txt"), "before\n").unwrap();
+        fs::write(src.join("tracked.txt"), "before\n").unwrap();
+        run_git_setup(root, &["add", "same.txt", " src/tracked.txt"]);
+
+        fs::write(root.join("outside-猫.txt"), "outside\n").unwrap();
+        let (_, diff) = get_git_diff(&LOCAL_RUNNER, &src, /*permission_profile*/ None)
+            .await
+            .unwrap();
+        assert!(diff.contains("outside-猫.txt"));
+
+        fs::write(root.join("same.txt"), "edited\n").unwrap();
+        fs::write(src.join("tracked.txt"), "edited\n").unwrap();
+        fs::write(src.join("same.txt"), "created\n").unwrap();
+        let from_root = get_git_diff(&LOCAL_RUNNER, root, /*permission_profile*/ None)
+            .await
+            .unwrap();
+        let from_src = get_git_diff(&LOCAL_RUNNER, &src, /*permission_profile*/ None)
+            .await
+            .unwrap();
+        assert_eq!(from_src, from_root);
+        let explicit = LocalRunner {
+            explicit_worktree: Some(root.to_path_buf()),
+        };
+        assert_eq!(
+            get_git_diff(&explicit, &src, /*permission_profile*/ None)
+                .await
+                .unwrap(),
+            from_root
+        );
+        let headers = from_src
+            .1
+            .lines()
+            .map(|line| codex_ansi_escape::ansi_escape_line(line).to_string())
+            .filter(|line| {
+                line.starts_with("diff --git")
+                    || line == "Staged"
+                    || line == "Unstaged and untracked"
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        insta::assert_snapshot!(headers, @r"
+        Staged
+        diff --git a/ src/tracked.txt b/ src/tracked.txt
+        diff --git a/same.txt b/same.txt
+        Unstaged and untracked
+        diff --git a/ src/tracked.txt b/ src/tracked.txt
+        diff --git a/same.txt b/same.txt
+        diff --git a/ src/same.txt b/ src/same.txt
+        diff --git a/outside-猫.txt b/outside-猫.txt
+        ");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn get_git_diff_does_not_fetch_missing_blobs() {
         let tempdir = tempfile::tempdir().unwrap();
         let repo = tempdir.path();
         run_git_setup(repo, &["init", "-q"]);
@@ -767,10 +915,12 @@ mod tests {
         );
         fs::write(repo.join("missing"), "changed").unwrap();
 
-        get_git_diff(&LocalRunner, repo, Some(":workspace"))
-            .await
-            .expect_err("missing blob");
-        assert!(!repo.join("fetched").exists());
+        for profile in [Some(":workspace"), None] {
+            get_git_diff(&LOCAL_RUNNER, repo, profile)
+                .await
+                .expect_err("missing blob");
+            assert!(!repo.join("fetched").exists());
+        }
     }
 
     #[cfg(unix)]
@@ -792,7 +942,7 @@ mod tests {
         run_git_setup(&repo, &["commit", "-qm", "initial"]);
 
         assert_eq!(
-            get_git_diff(&LocalRunner, &repo, /*permission_profile*/ None).await,
+            get_git_diff(&LOCAL_RUNNER, &repo, /*permission_profile*/ None).await,
             Ok((true, String::new()))
         );
 
@@ -843,7 +993,7 @@ mod tests {
         fs::write(repo.join(" café.txt"), "new work\n").expect("create untracked file");
         run_git_setup(&repo, &["init", "-q", "nested"]);
 
-        let result = get_git_diff(&LocalRunner, &repo, /*permission_profile*/ None)
+        let result = get_git_diff(&LOCAL_RUNNER, &repo, /*permission_profile*/ None)
             .await
             .expect("generate diff without invoking helpers");
 
@@ -911,7 +1061,7 @@ mod tests {
         std::thread::sleep(Duration::from_secs(/*secs*/ 1));
         fs::write(checkout.join("tracked.txt"), "before\n").expect("refresh child tracked file");
 
-        let result = get_git_diff(&LocalRunner, &repo, /*permission_profile*/ None)
+        let result = get_git_diff(&LOCAL_RUNNER, &repo, /*permission_profile*/ None)
             .await
             .expect("generate diff without inspecting submodule worktrees");
 
@@ -979,11 +1129,11 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     fn run_git_setup(cwd: &Path, args: &[&str]) {
         let output = ProcessCommand::new("git")
             .args(args)
             .current_dir(cwd)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .output()
             .expect("run git setup command");
         assert_eq!(
@@ -1070,10 +1220,14 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
-    struct LocalRunner;
+    const LOCAL_RUNNER: LocalRunner = LocalRunner {
+        explicit_worktree: None,
+    };
 
-    #[cfg(unix)]
+    struct LocalRunner {
+        explicit_worktree: Option<PathBuf>,
+    }
+
     impl WorkspaceCommandExecutor for LocalRunner {
         fn run(
             &self,
@@ -1087,7 +1241,13 @@ mod tests {
         > {
             Box::pin(async move {
                 let mut process = ProcessCommand::new(&command.argv[0]);
-                process.args(&command.argv[1..]).current_dir(command.cwd);
+                process
+                    .args(&command.argv[1..])
+                    .current_dir(command.cwd)
+                    .env("GIT_CONFIG_GLOBAL", "/dev/null");
+                if let Some(root) = &self.explicit_worktree {
+                    process.env("GIT_DIR", "../.git").env("GIT_WORK_TREE", root);
+                }
                 for (key, value) in command.env {
                     match value {
                         Some(value) => {

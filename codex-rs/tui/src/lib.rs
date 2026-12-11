@@ -208,7 +208,6 @@ mod oss_selection;
 mod pager_overlay;
 mod plugin_statusline_runtime;
 mod projectless;
-pub(crate) mod public_widgets;
 mod render;
 mod resume_permissions;
 mod resume_picker;
@@ -305,11 +304,9 @@ use crate::startup_hooks_review::load_startup_hooks_review_entry;
 use crate::startup_hooks_review::maybe_run_startup_hooks_review;
 use crate::tui::Tui;
 pub use cli::Cli;
-pub use cli::ResumeApprovalPreset;
+pub use cli::InitialApprovalPreset;
 use codex_arg0::Arg0DispatchPaths;
 pub use markdown_render::render_markdown_text;
-pub use public_widgets::composer_input::ComposerAction;
-pub use public_widgets::composer_input::ComposerInput;
 // (tests access modules directly within the crate)
 
 const TUI_LOG_FILE_NAME: &str = "codex-tui.log";
@@ -881,7 +878,7 @@ async fn lookup_latest_session_target_with_app_server(
         LatestSessionLookupMode::ScanAndRepair,
     ] {
         let response = app_server
-            .thread_list(latest_session_lookup_params(
+            .discover_threads(latest_session_lookup_params(
                 model_providers.clone(),
                 cwd_filter,
                 include_non_interactive,
@@ -1413,7 +1410,10 @@ async fn run_ratatui_app(
         unreachable!("app server should exist when auth is required");
     };
     let login_status = startup_draft
-        .run_until(&mut tui, get_login_status(active_app_server))
+        .run_until(
+            &mut tui,
+            get_login_status(active_app_server, &initial_config),
+        )
         .await;
     clear_inline_loading(&mut tui);
     let (login_status, mut startup_account) = match login_status {
@@ -2206,14 +2206,17 @@ async fn run_ratatui_app(
     #[cfg(not(target_os = "windows"))]
     let should_prompt_windows_sandbox_nux_at_startup = false;
 
-    let initial_resume_config = if let Some(preset) = &cli.resume_approval_preset {
-        if !matches!(
-            session_selection,
-            resume_picker::SessionSelection::Resume(_)
-        ) {
+    let initial_permission_config = if let Some(preset) = &cli.initial_approval_preset {
+        let resuming = cli.resume_picker || cli.resume_last || cli.resume_session_id.is_some();
+        if resuming
+            && !matches!(
+                session_selection,
+                resume_picker::SessionSelection::Resume(_)
+            )
+        {
             color_eyre::eyre::bail!("No conversation selected to resume with --approve-for-me.");
         }
-        if app_server.thread_params_mode() != ThreadParamsMode::Embedded {
+        if resuming && app_server.thread_params_mode() != ThreadParamsMode::Embedded {
             return Err(color_eyre::eyre::eyre!(
                 "Permission overrides are not supported when resuming a remote task."
             ));
@@ -2314,7 +2317,10 @@ async fn run_ratatui_app(
     }
     let startup_prefetch_started_at = Instant::now();
     // Fetch the catalog alongside hooks/list. Fresh starts choose the model after config/read.
-    app_server.prefetch_model_list();
+    app_server
+        .model_provider_override
+        .clone_from(&overrides.model_provider);
+    app_server.prefetch_model_list(&config.model_provider_id);
     let startup_prefetch = startup_draft
         .run_until(&mut tui, async {
             tokio::join!(
@@ -2435,7 +2441,7 @@ async fn run_ratatui_app(
         prompt,
         images,
         session_selection,
-        initial_resume_config,
+        initial_permission_config,
         feedback,
         is_first_run,
         should_prompt_windows_sandbox_nux_at_startup,
@@ -2535,8 +2541,9 @@ pub enum LoginStatus {
 /// Reads the account once to determine login status and preserve the response for bootstrap.
 async fn get_login_status(
     app_server: &mut AppServerSession,
+    config: &Config,
 ) -> color_eyre::Result<(LoginStatus, GetAccountResponse)> {
-    let account = app_server.read_account().await?;
+    let account = app_server.read_startup_account(config).await?;
     let login_status = match &account.account {
         Some(AppServerAccount::ApiKey {}) => LoginStatus::AuthMode(AuthMode::ApiKey),
         Some(AppServerAccount::Chatgpt { .. }) => LoginStatus::AuthMode(AuthMode::Chatgpt),

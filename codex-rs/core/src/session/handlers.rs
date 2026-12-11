@@ -3,6 +3,7 @@ use super::sampling_interrupt::SamplingInterrupt;
 use super::submission::SubmissionOp;
 use crate::McpRefreshReason;
 use crate::WithTurnExtensionData;
+use crate::agent_communication::AgentCommunicationKind;
 use crate::realtime_conversation::handle_audio as handle_realtime_conversation_audio;
 use crate::realtime_conversation::handle_close as handle_realtime_conversation_close;
 use crate::realtime_conversation::handle_speech as handle_realtime_conversation_speech;
@@ -521,14 +522,24 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
         sess.record_annotated_conversation_items(&context, context.model_info(), injected)
             .await;
     }
-    if runtime.suspension_root().is_some() {
+    // A draining host can reject an idle root's wake and then shut down normally.
+    // Evicted workers must keep their mailbox for reload.
+    if runtime.suspension_root().is_some()
+        || sess
+            .input_queue
+            .has_mailbox_items_matching(|mail| {
+                mail.recipient.is_root()
+                    && mail.kind() == Some(AgentCommunicationKind::ParentMessage)
+            })
+            .await
+    {
         let pending: Vec<_> = sess
             .input_queue
             .drain_mailbox()
             .await
             .into_iter()
             .map(|mail| mail.communication)
-            .filter(crate::PendingAgentMessage::is_terminal_result)
+            .filter(crate::PendingAgentMessage::awaits_result_write)
             .collect();
         if !pending.is_empty() && sess.live_thread().is_some() {
             let turn_id = {
@@ -840,7 +851,16 @@ pub(super) async fn submission_loop(
                         request: *request,
                         turn_extension_init: sub.turn_extension_init,
                     };
-                    let result = turn_input::handle(&sess, request, mode, sub.id.clone()).await;
+                    // Keep the link on the dispatch even when trace-level input spans are enabled.
+                    let result = turn_input::admit(
+                        &sess,
+                        &dispatch_span,
+                        request,
+                        mode,
+                        sub.id.clone(),
+                        /*realtime_admission*/ None,
+                    )
+                    .await;
                     let _ = reply.send(result);
                     return false;
                 }
@@ -1135,7 +1155,7 @@ pub(super) async fn submission_loop(
                 _ => false, // Ignore unknown ops; enum is non_exhaustive to allow extensions.
             }
         }
-        .instrument(dispatch_span)
+        .instrument(dispatch_span.clone())
         .await;
         drop(sub.residency_guard);
         if should_exit {

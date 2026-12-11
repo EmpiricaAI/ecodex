@@ -379,11 +379,12 @@ impl MessageProcessor {
                     Arc::clone(&extension_event_sink),
                 ))
             });
-            let startup = codex_core::build_startup_models(
+            let startup = codex_core::build_startup_models_with_runtime_auth(
                 config.as_ref(),
                 auth_manager.clone(),
                 installation_id,
                 Arc::new(ModelCatalogSettings::disk(config.codex_home.to_path_buf())),
+                runtime_auth_slot.unwrap_or_default(),
             );
             let manager = ThreadManager::new(
                 config.as_ref(),
@@ -437,10 +438,6 @@ impl MessageProcessor {
             }
         });
         let runtime_auth = thread_manager.runtime_auth_manager();
-        if let (Some(slot), Some(runtime)) = (runtime_auth_slot, &runtime_auth) {
-            // Analytics starts before the harness. Bind its requests to the harness registration.
-            slot.get_or_init(|| Arc::clone(runtime));
-        }
         let model_catalog = Arc::new(crate::model_catalog::ModelCatalog::new(
             config_manager.clone(),
             startup_cwd,
@@ -1490,7 +1487,12 @@ impl MessageProcessor {
             }
             ClientRequest::ThreadSample { params, .. } => self
                 .thread_processor
-                .thread_sample(params, Arc::clone(&session.rpc_gate), request_context)
+                .thread_sample(
+                    &request_id,
+                    params,
+                    Arc::clone(&session.rpc_gate),
+                    request_context,
+                )
                 .await
                 .map(|response| Some(response.into())),
             ClientRequest::ThreadSampleCancel { params, .. } => {

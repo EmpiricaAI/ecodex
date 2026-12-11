@@ -84,6 +84,7 @@ use codex_model_provider_info::ModelProviderInfo;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
 use codex_models_manager::manager::RefreshStrategy;
 use codex_models_manager::manager::SharedModelsManager;
+use codex_protocol::SessionId;
 use codex_protocol::ThreadId;
 use codex_protocol::config_types::CollaborationModeMask;
 use codex_protocol::error::CodexErr;
@@ -107,6 +108,7 @@ use codex_protocol::protocol::W3cTraceContext;
 use codex_rollout::state_db::StateDbHandle;
 use codex_runtime_agent_instance::RuntimeAuthManager;
 use codex_skills_extension::HostSkillsService;
+use codex_state::SessionModelIdMapping;
 use codex_thread_store::InheritedHistoryVisibility;
 use codex_thread_store::LoadThreadHistoryParams;
 use codex_thread_store::LocalThreadStore;
@@ -152,6 +154,7 @@ static FORCE_TEST_THREAD_MANAGER_BEHAVIOR: AtomicBool = AtomicBool::new(false);
 type CapturedOps = Vec<(ThreadId, Op)>;
 type SharedCapturedOps = Arc<std::sync::Mutex<CapturedOps>>;
 pub(crate) type ThreadIdGenerator = Arc<dyn Fn() -> ThreadId + Send + Sync>;
+type ChildThreadIdGenerator = Box<dyn Fn(ThreadId) -> ThreadId + Send + Sync>;
 type AgentControlFactory =
     Arc<dyn Fn(ThreadId) -> BoxFuture<'static, CodexResult<Arc<dyn AgentControl>>> + Send + Sync>;
 
@@ -280,7 +283,7 @@ enum ShutdownOutcome {
 
 type StartupMcpInvalidations = std::sync::Mutex<std::collections::BTreeSet<McpRefreshReason>>;
 
-/// Identifies the cause of an MCP runtime publication in CLI diagnostics.
+/// Identifies the cause of an MCP runtime publication in diagnostics and telemetry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum McpRefreshReason {
     AccountAuthReloaded,
@@ -323,6 +326,52 @@ pub enum McpRefreshReason {
     UserConfigReloaded,
     /// Links to the field-level diff logged when the installed plugin cache changed.
     InstalledPluginMetadata(uuid::Uuid),
+}
+
+impl McpRefreshReason {
+    pub(crate) fn telemetry_label(&self) -> &'static str {
+        match self {
+            Self::AccountAuthReloaded => "account_auth_reloaded",
+            Self::AccountLoggedOut => "account_logged_out",
+            Self::AccountLoginCompleted => "account_login_completed",
+            Self::AccountPluginCacheChanged => "account_plugin_cache_changed",
+            Self::AccountWorkspaceSwitched => "account_workspace_switched",
+            Self::AuthChangeNotification => "auth_change_notification",
+            Self::CodexAppsToolRefresh => "codex_apps_tool_refresh",
+            Self::CurrentEnvironmentsChanged => "current_environments_changed",
+            Self::DisabledPluginSelectionChanged => "disabled_plugin_selection_changed",
+            Self::EffectivePluginsChanged => "effective_plugins_changed",
+            Self::EnterpriseAuthDisabled => "enterprise_auth_disabled",
+            Self::EnvironmentBindingsChanged => "environment_bindings_changed",
+            Self::ExecutorCapabilityDiscoveryRecovered => "executor_capability_discovery_recovered",
+            Self::ExecutorCapabilityInventoryChanged => "executor_capability_inventory_changed",
+            Self::ExplicitInvalidation => "explicit_invalidation",
+            Self::ExplicitServerReconnect => "explicit_server_reconnect",
+            Self::ExtensionCatalogChanged => "extension_catalog_changed",
+            Self::HardRefreshCodexAppsTools => "hard_refresh_codex_apps_tools",
+            Self::MarketplaceUpgraded => "marketplace_upgraded",
+            Self::McpConfigReloaded => "mcp_config_reloaded",
+            Self::McpOAuthLoginCompleted => "mcp_oauth_login_completed",
+            Self::NonCuratedPluginCacheRefreshed => "non_curated_plugin_cache_refreshed",
+            Self::OAuthCredentialsRecovered => "oauth_credentials_recovered",
+            Self::PluginInstalled => "plugin_installed",
+            Self::PluginOAuthLoginCompleted => "plugin_oauth_login_completed",
+            Self::PluginUninstalled => "plugin_uninstalled",
+            Self::PreviousRefreshUnpublished => "previous_refresh_unpublished",
+            Self::RemotePluginUninstalled => "remote_plugin_uninstalled",
+            Self::RuntimeAuthChanged => "runtime_auth_changed",
+            Self::SelectedCapabilityRootsChanged => "selected_capability_roots_changed",
+            Self::ServerStartupFailed => "server_startup_failed",
+            Self::SessionMcpInputsChanged => "session_mcp_inputs_changed",
+            Self::SessionPermissionsGranted => "session_permissions_granted",
+            Self::SkillMcpDependenciesAdded => "skill_mcp_dependencies_added",
+            Self::TaskStartedExecutorDiscovery => "task_started_executor_discovery",
+            Self::TurnStartContributorPreparedMcp => "turn_start_contributor_prepared_mcp",
+            Self::UserConfigFilesReloaded => "user_config_files_reloaded",
+            Self::UserConfigReloaded => "user_config_reloaded",
+            Self::InstalledPluginMetadata(_) => "installed_plugin_metadata",
+        }
+    }
 }
 
 /// [`ThreadManager`] is responsible for creating threads and maintaining
@@ -530,6 +579,7 @@ struct ThreadSpawnRequest {
     forked_from_thread_id: Option<ThreadId>,
     fork_persistence: ForkPersistence,
     inherited_environments: Option<TurnEnvironmentSnapshot>,
+    fork_model_id_mapping: Option<Arc<SessionModelIdMapping>>,
     inherited_instructions: Option<SessionInstructions>,
     inherited_exec_policy: Option<Arc<crate::exec_policy::ExecPolicyManager>>,
     user_shell_override: Option<crate::shell::Shell>,
@@ -555,6 +605,7 @@ impl ThreadSpawnRequest {
             forked_from_thread_id: None,
             fork_persistence: ForkPersistence::Copied,
             inherited_environments: None,
+            fork_model_id_mapping: None,
             inherited_instructions: None,
             inherited_exec_policy: None,
             user_shell_override: None,
@@ -592,6 +643,10 @@ fn effective_originator_value(
         .unwrap_or(default_originator)
 }
 
+/// The V1 owner checked against the supplied history. Reused runtimes and refreshed history
+/// must belong to this session too.
+pub(crate) struct RequiredResumeSessionId(pub SessionId);
+
 pub(crate) struct ResumeThreadWithHistoryOptions {
     pub(crate) config: Config,
     pub(crate) request_country: codex_protocol::RequestCountry,
@@ -605,6 +660,7 @@ pub(crate) struct ResumeThreadWithHistoryOptions {
     pub(crate) inherited_instructions: Option<SessionInstructions>,
     pub(crate) inherited_exec_policy: Option<Arc<crate::exec_policy::ExecPolicyManager>>,
     pub(crate) client_mcp_extensions: Option<ClientMcpExtensions>,
+    pub(crate) required_session_id: Option<SessionId>,
 }
 
 /// Shared, `Arc`-owned state for [`ThreadManager`]. This `Arc` is required to have a single
@@ -617,6 +673,7 @@ pub(crate) struct ThreadManagerState {
     shared_thread_instructions: shared_instructions::SharedThreadInstructionsProviders,
     thread_created_tx: broadcast::Sender<ThreadId>,
     thread_id_generator: ThreadIdGenerator,
+    pub(crate) child_thread_id_generator: Option<ChildThreadIdGenerator>,
     agent_control_factory: Option<AgentControlFactory>,
     auth_manager: Arc<AuthManager>,
     runtime_auth: crate::runtime_auth::RuntimeAuthSlot,
@@ -631,7 +688,7 @@ pub(crate) struct ThreadManagerState {
     pub(crate) extensions: Arc<ExtensionRegistry<Config>>,
     user_instructions_provider: Arc<dyn UserInstructionsProvider>,
     image_store: Arc<dyn AttachmentStore>,
-    thread_store: Arc<dyn ThreadStore>,
+    pub(crate) thread_store: Arc<dyn ThreadStore>,
     agent_graph_store: Option<Arc<dyn AgentGraphStore>>,
     attestation_provider: Option<Arc<dyn AttestationProvider>>,
     external_time_provider: Option<Arc<dyn TimeProvider>>,
@@ -645,6 +702,7 @@ pub(crate) struct ThreadManagerState {
 pub use model_catalog::StartupModels;
 pub use model_catalog::build_models_manager;
 pub use model_catalog::build_startup_models;
+pub use model_catalog::build_startup_models_with_runtime_auth;
 
 /// Constructs the default image store that preserves inline images.
 pub fn passthrough_image_store() -> Arc<dyn AttachmentStore> {
@@ -721,6 +779,7 @@ impl ThreadManager {
                 shared_thread_instructions: Default::default(),
                 thread_created_tx,
                 thread_id_generator: default_thread_id_generator(),
+                child_thread_id_generator: None,
                 agent_control_factory: None,
                 model_catalog,
                 git_root_discovery: Arc::default(),
@@ -749,7 +808,7 @@ impl ThreadManager {
         }
     }
 
-    /// Generate every new thread identifier with the caller-provided factory.
+    /// Generate new thread IDs unless a local child has its own generator.
     pub fn with_thread_id_generator(
         mut self,
         generator: impl Fn() -> ThreadId + Send + Sync + 'static,
@@ -758,6 +817,20 @@ impl ThreadManager {
             unreachable!("thread ID generator must be set before thread manager is shared");
         };
         state.thread_id_generator = Arc::new(generator);
+        self
+    }
+
+    /// Use the parent's ID to allocate a local child ID before saving the spawn edge.
+    /// Install the generator before sharing the manager.
+    /// Without a parent or this callback, Core uses the regular thread ID generator.
+    pub fn with_child_thread_id_generator(
+        mut self,
+        generator: impl Fn(ThreadId) -> ThreadId + Send + Sync + 'static,
+    ) -> Self {
+        let Some(state) = Arc::get_mut(&mut self.state) else {
+            unreachable!("child thread ID generator must be set before thread manager is shared");
+        };
+        state.child_thread_id_generator = Some(Box::new(generator));
         self
     }
 
@@ -944,6 +1017,7 @@ impl ThreadManager {
                 shared_thread_instructions: Default::default(),
                 thread_created_tx,
                 thread_id_generator: default_thread_id_generator(),
+                child_thread_id_generator: None,
                 agent_control_factory: None,
                 model_catalog: model_catalog::ThreadModelCatalog::new(
                     provider,
@@ -1774,17 +1848,9 @@ impl ThreadManager {
         thread_id: &ThreadId,
         expected: &Arc<CodexThread>,
     ) -> Option<Arc<CodexThread>> {
-        let mut threads = self.state.threads.write().await;
-        if threads
-            .get(thread_id)
-            .is_some_and(|thread| Arc::ptr_eq(thread, expected))
-        {
-            threads.remove(thread_id).inspect(|thread| {
-                thread.session.services.mcp_runtime.revoke_ema();
-            })
-        } else {
-            None
-        }
+        self.state
+            .remove_thread_if_matches(thread_id, expected)
+            .await
     }
 
     /// Tries to shut down all tracked threads concurrently within the provided timeout.
@@ -1949,6 +2015,7 @@ impl ThreadManager {
         });
         let fork_persistence = ForkPersistence::Referenced {
             history_base: prepared.history_base,
+            last_inherited_turn_id: prepared.last_inherited_turn_id.clone(),
             inherited_item_count: prepared.model_context.len(),
             inherited_history_visibility,
         };
@@ -1985,18 +2052,24 @@ impl ThreadManager {
         };
         // Capture the live source before later startup work can unload it. Keep
         // the fork's own providers, not the source's task-bound callback.
+        let session_source = options
+            .session_source
+            .as_ref()
+            .unwrap_or(&self.state.session_source);
+        let source = self
+            .state
+            .source_for_spawn(session_source, source_thread_id)
+            .await;
         let instructions = self
             .state
             .instructions_for_spawn(
-                options
-                    .session_source
-                    .as_ref()
-                    .unwrap_or(&self.state.session_source),
-                /*parent_thread_id*/ None,
-                source_thread_id,
+                session_source,
+                source.as_deref(),
                 options.thread_instructions_provider.clone(),
             )
             .await;
+        let fork_model_id_mapping =
+            source.map(|thread| Arc::clone(&thread.session.services.model_id_mapping));
         let multi_agent_version = self
             .state
             .effective_multi_agent_version_for_spawn(
@@ -2041,6 +2114,7 @@ impl ThreadManager {
         request.forked_from_thread_id = source_thread_id;
         request.fork_persistence = fork_persistence;
         request.inherited_instructions = Some(instructions);
+        request.fork_model_id_mapping = fork_model_id_mapping;
         self.state.spawn_thread(request).await
     }
 
@@ -2235,37 +2309,6 @@ impl ThreadManagerState {
             })
     }
 
-    /// Send an operation to a thread by ID.
-    pub(crate) async fn send_op(
-        &self,
-        thread_id: ThreadId,
-        op: Op,
-        parent_turn_id: Option<String>,
-        root_turn_id: Option<String>,
-        message_delivery: Option<crate::agent_communication::MessageDelivery>,
-    ) -> CodexResult<String> {
-        let thread = self.get_thread(thread_id).await?;
-        let residency_guard = if matches!(op, Op::InterAgentCommunication { .. }) {
-            thread
-                .session
-                .services
-                .local_agent_runtime
-                .pin_v2_residency(&thread)
-                .await?
-        } else {
-            None
-        };
-        self.send_pinned_op(
-            &thread,
-            op,
-            parent_turn_id,
-            root_turn_id,
-            residency_guard,
-            message_delivery,
-        )
-        .await
-    }
-
     pub(crate) async fn send_pinned_op(
         &self,
         thread: &CodexThread,
@@ -2292,6 +2335,24 @@ impl ThreadManagerState {
                 message_delivery,
             )
             .await
+    }
+
+    pub(crate) async fn remove_thread_if_matches(
+        &self,
+        thread_id: &ThreadId,
+        expected: &Arc<CodexThread>,
+    ) -> Option<Arc<CodexThread>> {
+        let mut threads = self.threads.write().await;
+        if threads
+            .get(thread_id)
+            .is_some_and(|thread| Arc::ptr_eq(thread, expected))
+        {
+            threads.remove(thread_id).inspect(|thread| {
+                thread.session.services.mcp_runtime.revoke_ema();
+            })
+        } else {
+            None
+        }
     }
 
     /// Remove a thread from the manager by ID, returning it when present.
@@ -2352,6 +2413,16 @@ impl ThreadManagerState {
         resolve_multi_agent_version(initial_history, inherited_multi_agent_version)
     }
 
+    async fn source_for_spawn(
+        &self,
+        session_source: &SessionSource,
+        source_id: Option<ThreadId>,
+    ) -> Option<Arc<CodexThread>> {
+        self.get_thread(session_source.parent_thread_id().or(source_id)?)
+            .await
+            .ok()
+    }
+
     /// Selects instruction sources for a newly spawned runtime without loading providers.
     ///
     /// Fresh roots, cold resumes, and root forks retain the global and any supplied
@@ -2364,21 +2435,11 @@ impl ThreadManagerState {
     async fn instructions_for_spawn(
         &self,
         session_source: &SessionSource,
-        parent_thread_id: Option<ThreadId>,
-        forked_from_thread_id: Option<ThreadId>,
+        source: Option<&CodexThread>,
         thread_provider: Option<Arc<dyn ThreadInstructionsProvider>>,
     ) -> SessionInstructions {
-        let inherited_thread_id = match session_source {
-            SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-                parent_thread_id, ..
-            }) => Some(*parent_thread_id),
-            _ => parent_thread_id.or(forked_from_thread_id),
-        };
-        let inherited = match inherited_thread_id {
-            Some(thread_id) => match self.get_thread(thread_id).await {
-                Ok(thread) => thread.session.inherited_instructions().await,
-                Err(_) => SessionInstructions::default(),
-            },
+        let inherited = match source {
+            Some(source) => source.session.inherited_instructions().await,
             None => SessionInstructions::default(),
         };
         if session_source.is_non_root_agent() {
@@ -2537,13 +2598,14 @@ impl ThreadManagerState {
             inherited_instructions,
             inherited_exec_policy,
             client_mcp_extensions,
+            required_session_id,
         } = options;
         let (parent_client_mcp_extensions, inherited_prompt_cache_key) =
             self.inherited_child_settings(parent_thread_id).await;
         let client_mcp_extensions = client_mcp_extensions.unwrap_or(parent_client_mcp_extensions);
         let prompt_cache_key = prompt_cache_key.unwrap_or(inherited_prompt_cache_key);
         let thread_source = initial_history.get_resumed_thread_source();
-        let options = StartThreadOptions {
+        let mut options = StartThreadOptions {
             request_country,
             prompt_cache_key,
             initial_history,
@@ -2558,6 +2620,11 @@ impl ThreadManagerState {
             client_mcp_extensions,
             ..StartThreadOptions::new(config)
         };
+        if let Some(session_id) = required_session_id {
+            options
+                .thread_extension_init
+                .insert(RequiredResumeSessionId(session_id));
+        }
         let mut request =
             ThreadSpawnRequest::new(options, Arc::clone(&self.auth_manager), agent_control);
         request.parent_thread_id = parent_thread_id;
@@ -2660,6 +2727,7 @@ impl ThreadManagerState {
             forked_from_thread_id,
             fork_persistence,
             inherited_environments,
+            fork_model_id_mapping,
             inherited_instructions,
             inherited_exec_policy,
             user_shell_override,
@@ -2798,6 +2866,15 @@ impl ThreadManagerState {
         if let InitialHistory::Resumed(resumed) = &initial_history {
             let mut threads = self.threads.write().await;
             if let Some(thread) = threads.get(&resumed.conversation_id).cloned() {
+                if thread_extension_init
+                    .get::<RequiredResumeSessionId>()
+                    .is_some_and(|required| {
+                        thread.session_source.is_internal()
+                            || required.0 != thread.session.session_id()
+                    })
+                {
+                    return Err(CodexErr::ThreadNotFound(resumed.conversation_id));
+                }
                 if thread.is_running() {
                     // The parent's pool still owns this runtime and its rollout writer.
                     // Returning it would report success without allowing client access.
@@ -2901,10 +2978,12 @@ impl ThreadManagerState {
             Some(instructions) => instructions,
             None if isolation == SessionIsolation::Isolated => SessionInstructions::default(),
             None => {
+                let source = self
+                    .source_for_spawn(&session_source, parent_thread_id.or(forked_from_thread_id))
+                    .await;
                 self.instructions_for_spawn(
                     &session_source,
-                    parent_thread_id,
-                    forked_from_thread_id,
+                    source.as_deref(),
                     thread_instructions_provider,
                 )
                 .await
@@ -3169,6 +3248,7 @@ impl ThreadManagerState {
             dynamic_tools,
             metrics_service_name,
             inherited_environments,
+            inherited_model_id_mapping: fork_model_id_mapping,
             inherited_exec_policy: startup_context.exec_policy,
             parent_rollout_thread_trace: startup_context.parent_rollout_thread_trace,
             user_shell_override,

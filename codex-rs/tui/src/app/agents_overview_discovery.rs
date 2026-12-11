@@ -5,6 +5,7 @@
 use super::App;
 use crate::app_event::AppEvent;
 use crate::app_server_session::AppServerSession;
+use crate::app_server_session::discovery_originators;
 use crate::backend_id::BackendId;
 use codex_app_server_client::AppServerRequestHandle;
 use codex_app_server_client::TypedRequestError;
@@ -57,7 +58,7 @@ pub(crate) async fn list_pinned_threads(
                         current_account_only: true,
                         included_thread_ids: None,
                         excluded_thread_ids: None,
-                        originators: None,
+                        originators: discovery_originators(handle),
                         cursor: cursor.clone(),
                         limit: Some(100),
                         attached_to_thread_id: None,
@@ -340,7 +341,7 @@ impl SourcePage {
                         included_thread_ids: None,
                         excluded_thread_ids: None,
                         attached_to_thread_id: None,
-                        originators: None,
+                        originators: discovery_originators(handle),
                         cursor: self.cursor.clone(),
                         limit: Some(self.page_size),
                         sort_key: Some(self.sort_key),
@@ -486,7 +487,7 @@ impl App {
         let first = self.agents_overview.search_id != search.id;
         let mut cursor = std::mem::take(&mut search.cursor);
         if first {
-            self.agents_overview.search_matches.clear();
+            self.threads.overview.search_matches.clear();
             self.agents_overview.search_id = search.id;
         }
         for source in &mut cursor.sources {
@@ -540,18 +541,23 @@ impl App {
                 continue;
             };
             search.retained.remove(&id);
-            if !overview.threads.get(&id).is_some_and(Option::is_some)
-                && !overview.removed_threads.contains(&id)
-                && !overview.hidden_threads.contains(&id)
+            if !self
+                .threads
+                .overview
+                .threads
+                .get(&id)
+                .is_some_and(Option::is_some)
+                && !self.threads.overview.removed_threads.contains(&id)
+                && !self.threads.overview.hidden_threads.contains(&id)
                 && let std::collections::hash_map::Entry::Vacant(entry) =
-                    overview.search_matches.entry(id)
+                    self.threads.overview.search_matches.entry(id)
                 && self.backend_registry.observe(backend_id, id)
             {
                 entry.insert(thread);
                 if unread {
-                    overview.unread.insert(id);
+                    self.threads.overview.unread.insert(id);
                 } else {
-                    overview.unread.remove(&id);
+                    self.threads.overview.unread.remove(&id);
                 }
             }
         }

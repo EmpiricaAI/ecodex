@@ -126,8 +126,10 @@ async fn temporary_side_archive_warns_about_queued_input_and_keeps_chat_on_failu
         test_thread_session(child, app.config.cwd.to_path_buf()),
         Vec::new(),
     );
-    app.thread_event_channels.insert(child, channel);
-    app.side_threads.insert(child, SideThreadState::new(parent));
+    app.threads.thread_event_channels.insert(child, channel);
+    app.threads
+        .side_threads
+        .insert(child, SideThreadState::new(parent));
     let mut tui = crate::tui::test_support::make_test_tui()?;
     app.select_agent_thread(&mut tui, &mut server, child)
         .await?;
@@ -182,10 +184,10 @@ async fn temporary_side_archive_warns_about_queued_input_and_keeps_chat_on_failu
         }
     }
     assert_eq!(app.current_displayed_thread_id(), Some(parent));
-    assert!(app.side_threads[&child].close_request.is_none());
-    assert!(!app.abandoned_side_threads.contains(&child));
+    assert!(app.threads.side_threads[&child].close_request.is_none());
+    assert!(!app.threads.abandoned_side_threads.contains(&child));
     assert!(
-        app.thread_event_channels[&child]
+        app.threads.thread_event_channels[&child]
             .store
             .lock()
             .await
@@ -255,7 +257,7 @@ async fn saved_side_chat_title_uses_only_its_first_direct_input() -> Result<()> 
 
         time::timeout(Duration::from_secs(15), async {
             let mut child_finished = false;
-            while !child_finished || !app.pending_thread_titles.is_empty() {
+            while !child_finished || !app.threads.pending_thread_titles.is_empty() {
                 tokio::select! {
                     Some(event) = events.recv() => {
                         boxed_future!(app.handle_event(&mut tui, &mut server, event)).await?;
@@ -330,6 +332,61 @@ async fn fork_saved_chat(
         .await?;
     fork.boundary.expect("saved side chat");
     Ok(fork.thread.session.thread_id)
+}
+
+#[tokio::test]
+async fn reopening_a_saved_side_chat_restores_search_only_on_cold_resume() -> Result<()> {
+    use super::session_lifecycle_requests::recorded_params;
+    use super::session_lifecycle_requests::start_recording_app_server;
+    use crate::app_server_session::ResumeModelSettings;
+
+    let mut app = make_test_app().await;
+    app.cli_kv_overrides
+        .push(("web_search".into(), "live".into()));
+    let tui = crate::tui::test_support::make_test_tui()?;
+    let (mut original, model, parent) = Box::pin(saved_chat_parent(&mut app, &tui)).await?;
+    let child = fork_saved_chat(&app, &mut original, parent).await?;
+    ask(&mut original, &model, child, "Side question").await?;
+    original.shutdown().await?;
+
+    let (mut server, requests, proxy) = Box::pin(start_recording_app_server(
+        &app.config,
+        /*blocked_thread_list*/ None,
+        /*failed_thread_name*/ None,
+    ))
+    .await?;
+    // Reopen the saved side chat, then return to the offscreen main conversation.
+    Box::pin(server.resume_thread(
+        &app.local_settings,
+        app.config.clone(),
+        child,
+        ResumeModelSettings::PreserveSideConversation,
+    ))
+    .await?;
+    app.primary_thread_id = Some(parent);
+    app.threads.side_threads.insert(
+        child,
+        SideThreadState {
+            storage: SideChatStorage::Attached,
+            ..SideThreadState::new(parent)
+        },
+    );
+    for thread_id in [parent, child] {
+        app.ensure_thread_channel(thread_id).mark_replay_only();
+        assert!(Box::pin(app.attach_live_thread_for_selection(&mut server, thread_id)).await?);
+    }
+    let resumes = recorded_params(&requests, "thread/resume");
+    let live = serde_json::json!({"web_search": "live"});
+    assert_eq!(
+        resumes
+            .iter()
+            .map(|params| params["config"].clone())
+            .collect::<Vec<_>>(),
+        vec![live.clone(), live, serde_json::Value::Null],
+    );
+    server.shutdown().await?;
+    proxy.await??;
+    Ok(())
 }
 
 #[tokio::test]

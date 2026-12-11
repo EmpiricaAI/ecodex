@@ -50,7 +50,7 @@ pub(super) async fn run_startup_for_test(
         initial_prompt,
         Vec::new(),
         selection,
-        /*initial_resume_config*/ None,
+        /*initial_permission_config*/ None,
         codex_feedback::CodexFeedback::new(),
         /*is_first_run*/ false,
         /*should_prompt_windows_sandbox_nux_at_startup*/ false,
@@ -302,14 +302,28 @@ async fn fresh_startup_uses_server_defaults_with_explicit_and_managed_precedence
         ),
         ("cli_effort", true, None, Some("low"), None),
         ("cli_provider", false, None, None, Some("openai")),
+        (
+            "oss_daemon",
+            false,
+            Some("local-model"),
+            None,
+            Some("ollama"),
+        ),
         ("kv_provider", false, None, None, Some("openai")),
+        ("profile_workspace", false, None, None, None),
         ("profile_model", false, Some("profile-model"), None, None),
         ("profile_effort", false, None, Some("low"), None),
         ("managed", true, Some("managed-model"), Some("medium"), None),
     ]
     .into_iter()
     .chain(
-        ["managed_embedded", "managed_daemon", "managed_remote"].map(|choice| {
+        [
+            "managed_embedded",
+            "managed_daemon",
+            "managed_remote",
+            "managed_preset",
+        ]
+        .map(|choice| {
             (
                 choice,
                 true,
@@ -349,15 +363,25 @@ requires_openai_auth = false
             },
         )?;
         if managed {
+            let reviewer_requirement = if choice == "managed_preset" {
+                "allowed_approvals_reviewers = ['user']\n"
+            } else {
+                ""
+            };
             std::fs::write(
                 server_home.path().join("requirements.toml"),
-                "[models.new_thread]\nmodel = \"managed-model\"\nmodel_reasoning_effort = \"medium\"\n",
+                format!(
+                    "{reviewer_requirement}[models.new_thread]\nmodel = \"managed-model\"\nmodel_reasoning_effort = \"medium\"\n"
+                ),
             )?;
         }
         let mut harness_overrides = ConfigOverrides::default();
         let mut cli_kv_overrides = Vec::new();
         let mut loader_overrides = LoaderOverrides::without_managed_config_for_tests();
         match choice {
+            "embedded_saved" => harness_overrides
+                .additional_writable_roots
+                .push(client_home.path().canonicalize()?.abs().into_path_buf()),
             "tier_reset" => harness_overrides.service_tier = Some(None),
             "disabled_fast" => cli_kv_overrides.extend([
                 ("service_tier".into(), "fast".into()),
@@ -371,10 +395,14 @@ requires_openai_auth = false
                 ("approval_policy".into(), "never".into()),
             ]),
             "migration" => harness_overrides.model = Some("old-model".into()),
-            "cli_provider" => harness_overrides.model_provider = Some("openai".into()),
-            "kv_provider" | "managed_embedded" | "managed_daemon" | "managed_remote" => {
-                cli_kv_overrides.push(("model_provider".into(), "openai".into()))
+            "oss_daemon" => {
+                harness_overrides.model = Some("local-model".into());
+                harness_overrides.model_provider = Some("ollama".into());
+                cli_kv_overrides.push(("model_provider".into(), "ollama".into()));
             }
+            "cli_provider" => harness_overrides.model_provider = Some("openai".into()),
+            "kv_provider" | "managed_embedded" | "managed_daemon" | "managed_remote"
+            | "managed_preset" => cli_kv_overrides.push(("model_provider".into(), "openai".into())),
             "cli_effort" => cli_kv_overrides.push((
                 "model_reasoning_effort".to_string(),
                 TomlValue::String("low".to_string()),
@@ -395,16 +423,20 @@ requires_openai_auth = false
                         .map(|key| (format!("approval_policy.granular.{key}"), true.into())),
                 );
             }
-            "profile_model" | "profile_effort" => {
+            "profile_model" | "profile_effort" | "profile_workspace" => {
                 let path = client_home.path().join("work.config.toml");
-                std::fs::write(
-                    &path,
-                    if choice == "profile_model" {
-                        "model = \"profile-model\"\n"
-                    } else {
-                        "model_reasoning_effort = \"low\"\n"
-                    },
-                )?;
+                let profile = match choice {
+                    "profile_model" => "model = \"profile-model\"\n",
+                    "profile_effort" => "model_reasoning_effort = \"low\"\n",
+                    _ => {
+                        std::fs::write(
+                            client_home.path().join("config.toml"),
+                            "model = 'client-model'\n",
+                        )?;
+                        "default_permissions = ':workspace'\n"
+                    }
+                };
+                std::fs::write(&path, profile)?;
                 loader_overrides.user_config_path = Some(path.abs());
                 loader_overrides.user_config_profile = Some("work".parse()?);
             }
@@ -413,7 +445,7 @@ requires_openai_auth = false
         let (target, server_home) = match choice {
             "embedded_saved" => (AppServerTarget::Embedded, &client_home),
             "managed_embedded" => (AppServerTarget::Embedded, &server_home),
-            "managed_daemon" => (
+            "managed_daemon" | "managed_preset" | "oss_daemon" => (
                 AppServerTarget::LocalDaemon {
                     endpoint: crate::resolve_remote_addr("ws://127.0.0.1:4500")?,
                     allow_embedded_fallback: true,
@@ -452,11 +484,14 @@ requires_openai_auth = false
             LoaderOverrides {
                 user_config_path: Some(server_home.path().join("config.toml").abs()),
                 system_requirements_path: Some(server_home.path().join("requirements.toml")),
-                ..LoaderOverrides::default()
+                ..LoaderOverrides::without_managed_config_for_tests()
             },
         )
         .await?;
         server = server.with_remote_cwd_override(Some(server_config.cwd.to_path_buf()));
+        server
+            .model_provider_override
+            .clone_from(&harness_overrides.model_provider);
         if !server_owned {
             server.bootstrap(&config).await?;
         }
@@ -496,6 +531,28 @@ requires_openai_auth = false
                 ReasoningEffortConfig::High,
             );
         }
+        if choice == "managed_preset" {
+            let preset = ConfigBuilder::default()
+                .codex_home(client_home.path().to_path_buf())
+                .loader_overrides(LoaderOverrides {
+                    system_requirements_path: Some(server_home.path().join("requirements.toml")),
+                    ..loader_overrides.clone()
+                })
+                .cli_overrides(vec![
+                    ("approvals_reviewer".into(), "auto_review".into()),
+                    ("approval_policy".into(), "on-request".into()),
+                    ("sandbox_mode".into(), "workspace-write".into()),
+                ])
+                .build()
+                .await?;
+            launch_choices.select_startup_permissions(
+                Some(&preset),
+                /*policy*/ None,
+                /*allowed*/ None,
+            );
+            config.permissions = preset.permissions;
+            config.approvals_reviewer = preset.approvals_reviewer;
+        }
         let started = crate::app_server_session::start_thread_with_request_handle(
             server.request_handle(),
             &crate::test_support::client_settings(&config),
@@ -506,6 +563,10 @@ requires_openai_auth = false
             launch_choices,
         )
         .await?;
+        if choice == "oss_daemon" {
+            assert_eq!(started.session.model_provider_id, "ollama");
+            assert_eq!(started.session.model, "local-model");
+        }
         if choice.starts_with("managed_") {
             assert_eq!(started.session.model, "managed-model");
             assert_eq!(
@@ -524,7 +585,9 @@ requires_openai_auth = false
             _ => {}
         }
         let expected_reviewer = match choice {
-            "kv_reviewer" | "profile_model" | "profile_effort" => Some("auto_review"),
+            "kv_reviewer" | "profile_model" | "profile_effort" | "managed_preset" => {
+                Some("auto_review")
+            }
             "typed_reviewer" => Some("user"),
             _ => None,
         };
@@ -533,8 +596,13 @@ requires_openai_auth = false
             serde_json::json!(expected_reviewer),
             "{choice}"
         );
+        if choice == "profile_workspace" {
+            assert_eq!(started.session.approvals_reviewer, ApprovalsReviewer::User);
+        }
         let expected_policy = match choice {
-            "typed_reviewer" => Some(AskForApproval::OnRequest),
+            "typed_reviewer" | "profile_workspace" | "managed_preset" => {
+                Some(AskForApproval::OnRequest)
+            }
             "kv_model" | "profile_model" | "profile_effort" => Some(AskForApproval::Never),
             _ => None,
         };
@@ -555,7 +623,30 @@ requires_openai_auth = false
                 }
             );
         }
+        if choice == "managed_preset" {
+            assert_eq!(started.session.approvals_reviewer, ApprovalsReviewer::User);
+            tokio::time::timeout(Duration::from_secs(/*secs*/ 5), async {
+                loop {
+                    let event = server.next_event().await.expect("connected app-server");
+                    if let AppServerEvent::ServerNotification(notification) = event.event
+                        && let ServerNotification::ConfigWarning(warning) = notification.as_ref()
+                        && warning
+                            .summary
+                            .contains("`approvals_reviewer` is disallowed by requirements")
+                    {
+                        break;
+                    }
+                }
+            })
+            .await?;
+        }
         if choice == "embedded_saved" {
+            assert!(
+                started
+                    .session
+                    .runtime_workspace_roots
+                    .contains(&client_home.path().canonicalize()?.abs().into())
+            );
             assert_eq!(
                 started.session.approvals_reviewer,
                 ApprovalsReviewer::AutoReview
@@ -617,6 +708,8 @@ requires_openai_auth = false
                 .await?;
             let turn = &recorded_params(&requests, "turn/start")[0];
             assert!(turn["approvalsReviewer"].is_null());
+            assert!(turn["runtimeWorkspaceRoots"].is_null());
+            assert!(turn["cwd"].is_null());
             assert_eq!(
                 turn["approvalPolicy"],
                 serde_json::json!(expected_turn_policy)
@@ -625,6 +718,56 @@ requires_openai_auth = false
         server.shutdown().await?;
         proxy.await??;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn first_prompt_uses_the_workspace_selected_after_startup() -> Result<()> {
+    use codex_app_server_protocol::ThreadSettingsUpdateParams;
+    use codex_app_server_protocol::TurnEnvironmentParams;
+    use core_test_support::responses;
+
+    let (mut app, _events, mut ops) = make_test_app_with_channels().await;
+    let model = responses::start_mock_server().await;
+    let sent = responses::mount_sse_once(&model, responses::sse_completed("ok")).await;
+    app_test_support::MockResponsesConfig::new(&model.uri()).write(&app.config.codex_home)?;
+    app.config = app
+        .rebuild_config_for_cwd(app.config.cwd.to_path_buf())
+        .await?;
+    let mut server = crate::start_embedded_app_server_for_picker(&app.config).await?;
+    let started = server.start_thread(&app.config).await?;
+    let thread_id = started.session.thread_id;
+    app.pending_startup_thread_start = true;
+    app.handle_startup_thread_started(&mut server, Ok(started))
+        .await?;
+
+    // Another client changes the environment before the TUI receives the update.
+    let workspace = tempdir()?;
+    let selected = dunce::canonicalize(workspace.path())?;
+    assert!(
+        server
+            .thread_settings_update(ThreadSettingsUpdateParams {
+                thread_id: thread_id.to_string(),
+                environments: Some(vec![TurnEnvironmentParams {
+                    environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
+                    cwd: selected.clone().abs().into(),
+                    runtime_workspace_roots: None,
+                }]),
+                ..Default::default()
+            })
+            .await?
+    );
+    app.chat_widget.insert_str("first prompt");
+    app.chat_widget.handle_key_event(KeyCode::Enter.into());
+    app.submit_thread_op(&mut server, thread_id, next_user_turn_op(&mut ops))
+        .await?;
+    super::super::safety_buffering::wait_for_turn_completed(&mut app, &mut server, thread_id).await;
+    // Match the unique leaf so XML escaping in the temporary directory prefix is irrelevant.
+    let leaf = selected.file_name().unwrap().to_string_lossy();
+    let cwd = format!("{leaf}</cwd>");
+    let input = sent.single_request().message_input_texts("user");
+    assert!(input.iter().any(|message| message.contains(&cwd)));
+    server.shutdown().await?;
     Ok(())
 }
 
@@ -867,7 +1010,7 @@ async fn startup_with_server_defaults() -> Result<()> {
     let projectless_cwd = tempdir()?;
     std::fs::write(
         client_home.path().join("config.toml"),
-        "model = \"client-model\"\nmodel_reasoning_effort = \"low\"\n",
+        "model = \"client-model\"\nmodel_reasoning_effort = \"low\"\napproval_policy = \"never\"\n",
     )?;
     std::fs::write(
         server_home.path().join("config.toml"),

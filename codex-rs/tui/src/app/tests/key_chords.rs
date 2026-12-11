@@ -46,14 +46,19 @@ async fn chord_app() -> Result<(Box<App>, Tui, AppServerSession)> {
     config.list.accept = Some(KeybindingsSpec::One(KeybindingSpec(
         "ctrl-x enter".to_string(),
     )));
-    let runtime =
-        RuntimeKeymap::from_config(&config).map_err(|error| color_eyre::eyre::eyre!(error))?;
-    app.chat_widget.apply_keymap_update(config, &runtime);
-    app.keymap = runtime;
+    apply_keymap(&mut app, config)?;
 
     let app_server = start_config_write_test_app_server(&app).await?;
     let tui = crate::tui::test_support::make_test_tui()?;
     Ok((app, tui, app_server))
+}
+
+fn apply_keymap(app: &mut App, config: TuiKeymap) -> Result<()> {
+    let runtime =
+        RuntimeKeymap::from_config(&config).map_err(|error| color_eyre::eyre::eyre!(error))?;
+    app.chat_widget.apply_keymap_update(config, &runtime);
+    app.keymap = runtime;
+    Ok(())
 }
 
 pub(super) async fn press(
@@ -67,8 +72,254 @@ pub(super) async fn press(
     Ok(())
 }
 
-fn ctrl(ch: char) -> KeyEvent {
+const fn ctrl(ch: char) -> KeyEvent {
     KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL)
+}
+
+const RUSSIAN_CTRL_C: KeyEvent = KeyEvent {
+    base_layout: Some(('c', KeyModifiers::CONTROL)),
+    ..ctrl('с')
+};
+const RUSSIAN_CTRL_D: KeyEvent = KeyEvent {
+    base_layout: Some(('d', KeyModifiers::CONTROL)),
+    ..ctrl('в')
+};
+
+#[tokio::test]
+async fn kitty_control_keys_fall_back_when_the_layout_binding_is_inactive() -> Result<()> {
+    let (mut app, mut events, mut operations) = make_test_app_with_channels().await;
+    let mut app_server = start_config_write_test_app_server(&app).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    apply_keymap(
+        &mut app,
+        toml::from_str("[list]\nmove_down = ['ctrl-с', 'ctrl-в']")?,
+    )?;
+    let thread_id = ThreadId::new();
+    app.chat_widget.handle_server_notification(
+        super::turn_started_notification(thread_id, "turn-1"),
+        /*replay_kind*/ None,
+    );
+
+    press(&mut app, &mut tui, &mut app_server, RUSSIAN_CTRL_C).await?;
+    assert!(matches!(operations.try_recv()?, super::Op::Interrupt));
+    app.chat_widget.handle_server_notification(
+        super::turn_completed_notification(thread_id, "turn-1", TurnStatus::Interrupted),
+        /*replay_kind*/ None,
+    );
+    press(&mut app, &mut tui, &mut app_server, RUSSIAN_CTRL_D).await?;
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| matches!(event, AppEvent::Exit(super::ExitMode::ShutdownFirst)))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn kitty_control_keys_dispatch_active_layout_bindings_before_fixed_shortcuts() -> Result<()> {
+    let (mut app, mut tui, mut app_server) = chord_app().await?;
+    let config = toml::from_str(
+        r#"
+            [global]
+            toggle_raw_output = "ctrl-в"
+            [composer]
+            history_search_previous = "ctrl-с"
+        "#,
+    )?;
+    apply_keymap(&mut app, config)?;
+
+    press(&mut app, &mut tui, &mut app_server, RUSSIAN_CTRL_D).await?;
+    assert!(app.chat_widget.raw_output_mode());
+    press(&mut app, &mut tui, &mut app_server, RUSSIAN_CTRL_C).await?;
+    assert!(render_bottom_popup(&app.chat_widget, /*width*/ 80).contains("reverse-i-search:"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn kitty_physical_ctrl_c_cancels_approval_with_safe_layout_accept_binding() -> Result<()> {
+    let (mut app, mut events, _operations) = make_test_app_with_channels().await;
+    let mut app_server = start_config_write_test_app_server(&app).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    assert!(apply_keymap(&mut app, toml::from_str("[approval]\napprove = 'ctrl-с'")?).is_err());
+    apply_keymap(&mut app, toml::from_str("[approval]\napprove = 'alt-y'")?)?;
+    let thread_id = ThreadId::new();
+    app.chat_widget
+        .handle_thread_session(test_thread_session(thread_id, app.config.cwd.to_path_buf()));
+    app.active_thread_id = Some(thread_id);
+    app.chat_widget.handle_server_request(
+        super::exec_approval_request(thread_id, "turn-1", "call-1", /*approval_id*/ None),
+        /*replay_kind*/ None,
+    );
+    assert!(app.chat_widget.has_active_modal());
+    assert!(
+        app.chat_widget
+            .keymap_contexts()
+            .contains(KeymapContext::Approval)
+    );
+
+    press(&mut app, &mut tui, &mut app_server, RUSSIAN_CTRL_C).await?;
+    let decisions = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event {
+            AppEvent::SubmitThreadOp {
+                thread_id,
+                op: super::Op::ExecApproval { decision, .. },
+            } => Some((thread_id, decision)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        decisions,
+        vec![(
+            thread_id,
+            codex_app_server_protocol::CommandExecutionApprovalDecision::Cancel
+        )]
+    );
+    assert!(!app.chat_widget.has_active_modal());
+    Ok(())
+}
+
+#[tokio::test]
+async fn kitty_physical_ctrl_c_cannot_confirm_full_access_through_list_binding() -> Result<()> {
+    for (base_layout, modifiers, expected_policy_updates, remains_open) in [
+        (
+            Some(('c', KeyModifiers::CONTROL)),
+            KeyModifiers::CONTROL,
+            0,
+            false,
+        ),
+        (None, KeyModifiers::CONTROL, 0, true),
+        (None, KeyModifiers::ALT, 2, false),
+    ] {
+        let (mut app, mut events, _operations) = make_test_app_with_channels().await;
+        let mut app_server = start_config_write_test_app_server(&app).await?;
+        let mut tui = crate::tui::test_support::make_test_tui()?;
+        assert!(apply_keymap(&mut app, toml::from_str("[list]\naccept = 'ctrl-с'")?).is_err());
+        apply_keymap(&mut app, toml::from_str("[list]\naccept = 'alt-y'")?)?;
+        let preset = codex_utils_approval_presets::builtin_approval_presets()
+            .into_iter()
+            .find(|preset| preset.id == "full-access")
+            .expect("full access preset");
+        app.chat_widget.open_full_access_confirmation(
+            preset, /*return_to_permissions*/ false, /*profile_selection*/ None,
+        );
+        assert!(
+            render_bottom_popup(&app.chat_widget, /*width*/ 80).contains("Enable full access?")
+        );
+        assert!(
+            app.chat_widget
+                .keymap_contexts()
+                .contains(KeymapContext::List)
+        );
+        while events.try_recv().is_ok() {}
+
+        press(
+            &mut app,
+            &mut tui,
+            &mut app_server,
+            KeyEvent {
+                base_layout,
+                modifiers,
+                ..ctrl(if modifiers == KeyModifiers::ALT {
+                    'y'
+                } else {
+                    'с'
+                })
+            },
+        )
+        .await?;
+
+        let policy_updates = std::iter::from_fn(|| events.try_recv().ok())
+            .filter(|event| {
+                matches!(
+                    event,
+                    AppEvent::UpdateAskForApprovalPolicy(_)
+                        | AppEvent::UpdateActivePermissionProfile(_)
+                )
+            })
+            .count();
+        assert_eq!(policy_updates, expected_policy_updates);
+        assert_eq!(app.chat_widget.has_active_modal(), remains_open);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn kitty_physical_ctrl_c_cannot_approve_guardian_denial_through_list_binding() -> Result<()> {
+    use codex_app_server_protocol as protocol;
+
+    for (base_layout, modifiers, expected_approvals, remains_open) in [
+        (
+            Some(('c', KeyModifiers::CONTROL)),
+            KeyModifiers::CONTROL,
+            0,
+            false,
+        ),
+        (None, KeyModifiers::CONTROL, 0, true),
+        (None, KeyModifiers::ALT, 1, false),
+    ] {
+        let (mut app, mut events, _operations) = make_test_app_with_channels().await;
+        let mut app_server = start_config_write_test_app_server(&app).await?;
+        let mut tui = crate::tui::test_support::make_test_tui()?;
+        assert!(apply_keymap(&mut app, toml::from_str("[list]\naccept = 'ctrl-с'")?).is_err());
+        apply_keymap(&mut app, toml::from_str("[list]\naccept = 'alt-y'")?)?;
+        let thread_id = ThreadId::new();
+        app.chat_widget
+            .handle_thread_session(test_thread_session(thread_id, app.config.cwd.to_path_buf()));
+        app.active_thread_id = Some(thread_id);
+        app.chat_widget.handle_server_notification(
+            protocol::ServerNotification::ItemGuardianApprovalReviewCompleted(
+                protocol::ItemGuardianApprovalReviewCompletedNotification {
+                    thread_id: thread_id.to_string(),
+                    turn_id: "turn-denied".to_string(),
+                    started_at_ms: 0,
+                    completed_at_ms: 1,
+                    review_id: "denied-action".to_string(),
+                    target_item_id: None,
+                    decision_source: protocol::AutoReviewDecisionSource::Agent,
+                    review: protocol::GuardianApprovalReview {
+                        status: protocol::GuardianApprovalReviewStatus::Denied,
+                        risk_level: None,
+                        user_authorization: None,
+                        rationale: Some("Requires explicit consent".to_string()),
+                    },
+                    action: protocol::GuardianApprovalReviewAction::Command {
+                        source: protocol::GuardianCommandSource::Shell,
+                        command: "echo guarded".to_string(),
+                        cwd: app.config.cwd.clone().into(),
+                    },
+                },
+            ),
+            /*replay_kind*/ None,
+        );
+        app.chat_widget.open_auto_review_denials_popup();
+        assert!(
+            render_bottom_popup(&app.chat_widget, /*width*/ 80)
+                .contains("Select a denied action to approve.")
+        );
+        while events.try_recv().is_ok() {}
+
+        press(
+            &mut app,
+            &mut tui,
+            &mut app_server,
+            KeyEvent {
+                base_layout,
+                modifiers,
+                ..ctrl(if modifiers == KeyModifiers::ALT {
+                    'y'
+                } else {
+                    'с'
+                })
+            },
+        )
+        .await?;
+
+        let approvals = std::iter::from_fn(|| events.try_recv().ok())
+            .filter(|event| matches!(event, AppEvent::ApproveRecentAutoReviewDenial { thread_id: target, id } if *target == thread_id && id == "denied-action"))
+            .count();
+        assert_eq!(approvals, expected_approvals);
+        assert_eq!(app.chat_widget.has_active_modal(), remains_open);
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -672,8 +923,9 @@ async fn legacy_terminal_preserves_configured_composer_alt_shortcuts() -> Result
 
 #[cfg(unix)]
 #[tokio::test]
-async fn legacy_terminal_preserves_active_alt_chords() -> Result<()> {
+async fn terminal_fallbacks_preserve_active_chord_strokes() -> Result<()> {
     for (binding, prefix, completion) in [
+        ("ctrl-в ctrl-с", RUSSIAN_CTRL_D, RUSSIAN_CTRL_C),
         (
             "alt-q r",
             KeyEvent::new(KeyCode::Char('q'), KeyModifiers::ALT),
@@ -1172,7 +1424,8 @@ async fn transcript_fixed_keys_take_precedence_over_pager_chord_prefixes() -> Re
     super::enable_side_retention(&mut app)?;
     let parent = ThreadId::new();
     app.active_thread_id = Some(parent);
-    app.side_threads
+    app.threads
+        .side_threads
         .insert(ThreadId::new(), super::SideThreadState::new(parent));
     app.keymap = RuntimeKeymap::for_session(
         &toml::from_str("[pager]\nscroll_up = 'f6 u'\nscroll_down = 'f6 d'")?,
@@ -1605,7 +1858,8 @@ async fn sidebar_chooser_preserves_the_parent_draft_and_starts_a_side_chat() -> 
     };
     let sibling = ThreadId::new();
     app.sidebar_mut().chat_ready(sibling);
-    app.side_threads
+    app.threads
+        .side_threads
         .insert(sibling, crate::app::side::SideThreadState::new(parent));
     let request = uuid::Uuid::new_v4();
     app.sidebar_mut().creation = Some(crate::app::sidebar::SideCreation {
@@ -1701,6 +1955,53 @@ parent draft!");
 }
 
 #[tokio::test]
+async fn key_capture_rejects_unusable_list_shortcuts_through_app() -> Result<()> {
+    let (mut app, mut rx, _op_rx) = make_test_app_with_channels().await;
+    let mut app_server = start_config_write_test_app_server(&app).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    for (key, warning) in [
+        (RUSSIAN_CTRL_C, "Ctrl+C, which exits list pickers"),
+        (KeyCode::Char('\u{200b}').into(), "Only printable keys"),
+        (KeyCode::Char('\u{202e}').into(), "Only printable keys"),
+    ] {
+        app.chat_widget.open_keymap_capture(
+            "list".into(),
+            "move_down".into(),
+            crate::app_event::KeymapEditIntent::ReplaceAll,
+            crate::app_event::KeymapCaptureMode::SingleKey,
+            &app.keymap,
+        );
+        press(&mut app, &mut tui, &mut app_server, key).await?;
+        assert!(rx.try_recv().is_err(), "invalid shortcut must not be saved");
+        assert!(!app.chat_widget.no_modal_or_popup_active());
+        assert!(render_bottom_popup(&app.chat_widget, /*width*/ 100).contains(warning));
+        press(
+            &mut app,
+            &mut tui,
+            &mut app_server,
+            KeyEvent::new(KeyCode::Char('j'), KeyModifiers::ALT),
+        )
+        .await?;
+        let AppEvent::KeymapCaptured {
+            context,
+            action,
+            key,
+            ..
+        } = rx.try_recv()?
+        else {
+            panic!("expected the replacement shortcut");
+        };
+        assert_eq!(
+            (context.as_str(), action.as_str(), key.as_str()),
+            ("list", "move_down", "alt-j")
+        );
+        assert!(app.chat_widget.no_modal_or_popup_active());
+    }
+    app_server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn key_capture_receives_voice_shortcut_and_chord_prefix() -> Result<()> {
     let (mut app, mut rx, _op_rx) = super::make_test_app_with_channels().await;
     let mut app_server = start_config_write_test_app_server(&app).await?;
@@ -1710,16 +2011,21 @@ async fn key_capture_receives_voice_shortcut_and_chord_prefix() -> Result<()> {
     let parent = ThreadId::new();
     app.active_thread_id = Some(parent);
     let child = ThreadId::new();
-    app.side_threads
+    app.threads
+        .side_threads
         .insert(child, super::SideThreadState::new(parent));
-    for (config, key) in [
-        ("", 8),
-        ("[chat]\ntoggle_voice = 'f8 v'", 8),
-        ("[global]\nhide_pane = 'f12'", 12),
-        ("[global]\nfocus_main_composer = 'f12'", 12),
-        ("[global]\nfocus_sidebar_content = 'f12 s'", 12),
-        ("[global]\nfocus_pane_left = 'f12 h'", 12),
-        ("[global]\nfocus_pane_right = 'f12 l'", 12),
+    let f8 = KeyCode::F(8).into();
+    let f12 = KeyCode::F(12).into();
+    for (config, key, expected) in [
+        ("", RUSSIAN_CTRL_C, "ctrl-с"),
+        ("", RUSSIAN_CTRL_D, "ctrl-в"),
+        ("", f8, "f8"),
+        ("[chat]\ntoggle_voice = 'f8 v'", f8, "f8"),
+        ("[global]\nhide_pane = 'f12'", f12, "f12"),
+        ("[global]\nfocus_main_composer = 'f12'", f12, "f12"),
+        ("[global]\nfocus_sidebar_content = 'f12 s'", f12, "f12"),
+        ("[global]\nfocus_pane_left = 'f12 h'", f12, "f12"),
+        ("[global]\nfocus_pane_right = 'f12 l'", f12, "f12"),
     ] {
         app.keymap =
             RuntimeKeymap::for_session(&toml::from_str(config)?, /*workspace*/ true).unwrap();
@@ -1730,9 +2036,9 @@ async fn key_capture_receives_voice_shortcut_and_chord_prefix() -> Result<()> {
             crate::app_event::KeymapCaptureMode::SingleKey,
             &app.keymap,
         );
-        press(&mut app, &mut tui, &mut app_server, KeyCode::F(key).into()).await?;
+        press(&mut app, &mut tui, &mut app_server, key).await?;
         assert!(
-            matches!(rx.try_recv()?, crate::app_event::AppEvent::KeymapCaptured { key: captured, .. } if captured == format!("f{key}"))
+            matches!(rx.try_recv()?, crate::app_event::AppEvent::KeymapCaptured { key: captured, .. } if captured == expected)
         );
     }
     // A printable remap belongs to the composer unless this session and thread own a pane.

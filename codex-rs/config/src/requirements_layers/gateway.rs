@@ -5,7 +5,9 @@ use super::layer::ComposableRequirementsLayer;
 use super::stack::RequirementsCompositionError;
 use crate::ConfigServer;
 use crate::ConfigServerOAuth;
+use crate::ConfigServerResolution;
 use codex_model_provider_info::GatewayOAuthConfig;
+use codex_model_provider_info::GatewayOAuthDelivery;
 use codex_model_provider_info::GatewayOAuthSettings;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_model_provider_info::WireApi;
@@ -21,15 +23,31 @@ use toml::Value;
 pub struct GatewayRequirementsToml {
     name: Option<String>,
     base_url: RedactedString,
-    auth: ConfigServerOAuth,
+    #[serde(default)]
+    requires_openai_auth: bool,
+    auth: Option<Box<GatewayAuth>>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct GatewayAuth {
+    #[serde(default)]
+    delivery: GatewayOAuthDelivery,
+    #[serde(flatten)]
+    oauth: ConfigServerOAuth,
 }
 
 impl GatewayRequirementsToml {
-    fn into_requirements(self) -> Result<toml::Table, String> {
-        let auth = self.auth;
+    fn into_requirements(
+        self,
+        resolution: Option<&ConfigServerResolution>,
+    ) -> Result<toml::Table, String> {
+        let (oauth, delivery) = match self.auth {
+            Some(auth) => (Some(Box::new(auth.oauth)), auth.delivery),
+            None => (None, GatewayOAuthDelivery::default()),
+        };
         let mut server = ConfigServer {
             base_url: self.base_url.into_inner(),
-            oauth: Some(Box::new(auth.clone())),
+            oauth,
         };
         let root = server
             .validated_base_url()
@@ -43,25 +61,36 @@ impl GatewayRequirementsToml {
             return Err("gateway.name must be a non-empty, non-reserved provider name".into());
         }
 
+        // Keep the enrolled server unchanged for policy matching. Inference uses the same
+        // OAuth settings that fetched the policy, once discovery has run for this enrollment.
+        let auth = server.explicit_oauth().or_else(|| {
+            resolution
+                .filter(|resolution| resolution.configured == server)
+                .and_then(|resolution| resolution.resolved.explicit_oauth())
+        });
         let provider = ModelProviderInfo {
             name: name.to_owned(),
             base_url: Some(format!("{root}/v1")),
             model_catalog_url: Some(format!("{root}/v1/models").into()),
             wire_api: WireApi::Responses,
-            requires_openai_auth: false,
-            gateway_oauth: Some(GatewayOAuthConfig::OAuth(GatewayOAuthSettings {
-                authorization_url: auth.authorization_url,
-                token_url: auth.token_url,
-                device_authorization_url: auth.device_authorization_url,
-                client_id: auth.client_id,
-                resource: auth.resource,
-                scopes: auth.scopes,
-                redirect_port: auth.redirect_port,
-                credentials_store: auth.credentials_store,
-                delivery: Default::default(),
-            })),
+            requires_openai_auth: self.requires_openai_auth,
+            gateway_oauth: auth.cloned().map(|auth| {
+                GatewayOAuthConfig::OAuth(GatewayOAuthSettings {
+                    authorization_url: auth.authorization_url,
+                    token_url: auth.token_url,
+                    device_authorization_url: auth.device_authorization_url,
+                    client_id: auth.client_id,
+                    resource: auth.resource,
+                    scopes: auth.scopes,
+                    redirect_port: auth.redirect_port,
+                    credentials_store: auth.credentials_store,
+                    delivery,
+                })
+            }),
             ..Default::default()
         };
+
+        provider.validate()?;
 
         let server = Value::try_from(server).map_err(|err| err.to_string())?;
         let provider = Value::try_from(provider).map_err(|err| err.to_string())?;
@@ -76,19 +105,19 @@ impl GatewayRequirementsToml {
 
 pub(super) fn expand(
     layers: &mut [ComposableRequirementsLayer],
+    resolution: Option<&ConfigServerResolution>,
 ) -> Result<(), RequirementsCompositionError> {
     let mut enrollment = None;
     for (index, layer) in layers.iter_mut().enumerate() {
         let Some(gateway) = layer.domain_fields.gateway.take() else {
             continue;
         };
-        let requirements =
-            gateway
-                .into_requirements()
-                .map_err(|message| RequirementsCompositionError::Parse {
-                    layer_source: layer.source.clone(),
-                    message,
-                })?;
+        let requirements = gateway.into_requirements(resolution).map_err(|message| {
+            RequirementsCompositionError::Parse {
+                layer_source: layer.source.clone(),
+                message,
+            }
+        })?;
         enrollment = Some((index, requirements));
     }
 

@@ -24,6 +24,9 @@ fn feature_overrides_allow_daemon_without_allowing_arbitrary_config() {
         ("tui={fullscreen_transcript=true,animations=false}", false),
         ("features={}", false),
         ("model='test'", false),
+        ("approvals_reviewer='auto_review'", false),
+        ("approval_policy='on-request'", false),
+        ("sandbox_mode='workspace-write'", false),
     ] {
         let overrides = codex_utils_cli::CliConfigOverrides {
             raw_overrides: vec![raw.to_string()],
@@ -379,8 +382,13 @@ fn daemon_eligibility_preserves_launch_options_and_explains_exclusions() {
     for (args, expected) in [
         ("--no-daemon", Some("--no-daemon")),
         ("--worktree", None),
+        ("--search", None),
+        ("--search --no-daemon", Some("--no-daemon")),
         ("--worktree --no-daemon", Some("--no-daemon")),
-        ("--oss", Some("--oss")),
+        ("--oss", None),
+        ("--oss --local-provider ollama -m custom", None),
+        ("--oss --local-provider lmstudio", None),
+        ("--oss --no-daemon", Some("--no-daemon")),
         ("--profile test", Some("--profile")),
         ("--strict-config", Some("--strict-config")),
         (
@@ -399,12 +407,33 @@ fn daemon_eligibility_preserves_launch_options_and_explains_exclusions() {
                 &[],
                 &LoaderOverrides::default(),
                 /*workload_identity_selected*/ false,
-                /*exec_server_url*/ None
+                |_| false
             ),
             expected
         );
     }
     let cli = Cli::parse_from(["codex"]);
+    for var in ["CODEX_OSS_BASE_URL", "CODEX_OSS_PORT"] {
+        for (cli, expected) in [
+            (&cli, None),
+            (
+                &Cli::parse_from(["codex", "--oss"]),
+                Some(daemon_startup::OSS_ENDPOINT_EXCLUSION),
+            ),
+        ] {
+            assert_eq!(
+                daemon_startup::exclusion(
+                    cli,
+                    &[],
+                    &LoaderOverrides::default(),
+                    /*workload_identity_selected*/ false,
+                    |name| name == var
+                ),
+                expected
+            );
+        }
+    }
+    let cli = Cli::parse_from(["codex", "--search"]);
     let overrides = [("web_search".into(), toml::Value::String("live".into()))];
     let loader = LoaderOverrides {
         ignore_user_config: true,
@@ -416,7 +445,7 @@ fn daemon_eligibility_preserves_launch_options_and_explains_exclusions() {
             LoaderOverrides::default(),
             false,
             None,
-            "command-line configuration overrides (-c, --enable, --disable, or --search)",
+            daemon_startup::CONFIG_OVERRIDE_EXCLUSION,
         ),
         (&[][..], loader, false, None, "custom configuration loader"),
         (
@@ -430,12 +459,12 @@ fn daemon_eligibility_preserves_launch_options_and_explains_exclusions() {
             &[][..],
             LoaderOverrides::default(),
             false,
-            Some(std::ffi::OsStr::new("executor")),
+            Some(codex_exec_server::CODEX_EXEC_SERVER_URL_ENV_VAR),
             "executor selection (CODEX_EXEC_SERVER_URL)",
         ),
     ] {
         assert_eq!(
-            daemon_startup::exclusion(&cli, kv, &loader, workload, executor),
+            daemon_startup::exclusion(&cli, kv, &loader, workload, |name| Some(name) == executor),
             Some(expected)
         );
     }
@@ -453,7 +482,19 @@ fn daemon_exclusion_warning_snapshot() {
         ),
         format!(
             "Running without the shared background server: {} requires embedded mode.",
+            daemon_startup::CONFIG_OVERRIDE_EXCLUSION
+        ),
+        format!(
+            "Running without the shared background server: {} requires embedded mode.",
             daemon_startup::GATEWAY_SIGN_IN_EXCLUSION
+        ),
+        format!(
+            "Running without the shared background server: {} requires embedded mode.",
+            daemon_startup::OSS_ENDPOINT_EXCLUSION
+        ),
+        format!(
+            "Running without the shared background server: {} requires embedded mode.",
+            daemon_startup::CUSTOM_OSS_PROVIDER_EXCLUSION
         ),
     ]);
     let text = cell

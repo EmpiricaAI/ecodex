@@ -27,10 +27,13 @@ impl App {
                 {
                     return;
                 }
-                // Finish paste before the next key, but never wait on the copy worker's lock.
+                // Do not read while the clipboard worker owns a copy or text paste.
                 if tui.clipboard.is_busy() || self.pending_right_click_paste.is_some() {
                     self.chat_widget
                         .add_info_message("Clipboard busy; try again".into(), /*hint*/ None);
+                } else if crate::terminal_capabilities::needs_image_paste_worker() {
+                    self.chat_widget
+                        .start_image_paste(context, |frames| tui.clipboard.images.start(frames));
                 } else {
                     match self.chat_widget.paste_image(context, text_fallback) {
                         Ok(()) => {}
@@ -56,9 +59,15 @@ impl App {
     }
 
     pub(super) fn finish_clipboard(&mut self, tui: &mut tui::Tui, event: &TuiEvent) {
+        self.chat_widget
+            .finish_image_paste(event, self.overlay.is_none());
         let current = tui.is_owned_screen() && self.overlay.is_none();
+        let composer_visible = current;
         if let Some(completion) = tui.clipboard.poll() {
-            if let Some(characters) = self.chat_widget.finish_clipboard(completion, current) {
+            if let Some(characters) = self
+                .chat_widget
+                .finish_clipboard(completion, composer_visible)
+            {
                 self.transcript_view
                     .show_copy_feedback(&completion.1, characters);
             }
@@ -72,7 +81,7 @@ impl App {
                 .conversation_frame
                 .side_pane()
                 .map(|panes| panes.passive_thread);
-            for (id, companion) in &mut self.side_companions {
+            for (id, companion) in &mut self.threads.side_companions {
                 let visible = current && passive == Some(*id);
                 if companion
                     .view
@@ -84,7 +93,7 @@ impl App {
             }
             let parent = self.sidebar_parent();
             let panel_visible = current && self.conversation_frame.panel_area().is_some();
-            for (owner, pane) in &mut self.sidebars {
+            for (owner, pane) in &mut self.threads.sidebars {
                 pane.finish_document_copy(completion, panel_visible && parent == *owner);
             }
             let follow =
@@ -104,15 +113,18 @@ impl App {
                 self.backtrack.select_exit_key = pending_exit_key;
             }
         }
-        if !current || matches!(event, TuiEvent::FocusLost | TuiEvent::Resume) {
+        let reset = matches!(event, TuiEvent::FocusLost | TuiEvent::Resume);
+        if !composer_visible || reset {
+            self.chat_widget.cancel_composer_primary();
+        }
+        if !current || reset {
             self.transcript_view.cancel_primary();
-            for companion in self.side_companions.values_mut() {
+            for companion in self.threads.side_companions.values_mut() {
                 companion.view.cancel_primary();
             }
-            for pane in self.sidebars.values_mut() {
+            for pane in self.threads.sidebars.values_mut() {
                 pane.cancel_hidden_document_primary(/*visible*/ false);
             }
-            self.chat_widget.cancel_composer_primary();
             self.chat_widget
                 .rendered_selection
                 .borrow_mut()

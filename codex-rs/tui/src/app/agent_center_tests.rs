@@ -41,6 +41,69 @@ pub(super) fn screen(view: &AgentsOverviewView, width: u16, height: u16) -> Stri
 }
 
 #[tokio::test]
+async fn opening_feedback_follows_the_visible_status() {
+    use crate::app::agents_overview_view::OpeningTask;
+
+    let app = make_test_app().await;
+    let id = ThreadId::new();
+    let task = overview_thread(
+        id,
+        /*parent_thread_id*/ None,
+        "Investigate retry",
+        ThreadStatus::Idle,
+    );
+    let mut view = app.agents_overview_view(vec![task], Some(id));
+    view.dock_focused = Some(true);
+    view.dock_motion = Some((
+        crate::motion::MotionMode::Reduced,
+        crate::tui::FrameRequester::test_dummy(),
+    ));
+    let state = &app.agents_overview.view_state;
+    let opening = OpeningTask {
+        thread_id: id,
+        started_at: std::time::Instant::now(),
+    };
+    let compact = || screen(&view, /*width*/ 36, /*height*/ 7);
+    let before = compact();
+    state.lock().unwrap().opening_task = Some(opening);
+    let pending = compact();
+    assert!(pending.contains("Investigate retry"));
+    insta::assert_snapshot!(pending.lines().last().unwrap().trim(), @"◌ Opening task…");
+
+    // With room for the status, reverse video must keep a continuous selection fill.
+    let area = Rect::new(
+        /*x*/ 0, /*y*/ 0, /*width*/ 36, /*height*/ 14,
+    );
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    crate::terminal_palette::with_test_palette(
+        /*colors*/ None,
+        || view.render(area, &mut buf),
+    );
+    let spinner = buf
+        .content
+        .iter()
+        .position(|cell| cell.symbol() == "◌")
+        .unwrap();
+    let label = &buf.content[spinner + 2];
+    assert_eq!(label.symbol(), "O");
+    assert!(label.modifier.contains(ratatui::style::Modifier::REVERSED));
+    assert_eq!(buf.content[spinner].style(), label.style());
+    assert!(buffer_text(&buf).lines().last().unwrap().contains("? help"));
+    state.lock().unwrap().opening_task = None;
+    assert_eq!(compact(), before);
+
+    // A history-only result leaves the visible list as soon as Enter clears the search.
+    state.lock().unwrap().has_more = true;
+    view.handle_key_event(KeyCode::Char('/').into());
+    view.handle_paste("Investigate retry".into());
+    view.rows[0].search_id = Some(state.lock().unwrap().history.as_ref().unwrap().id);
+    view.handle_key_event(KeyCode::Enter.into());
+    state.lock().unwrap().opening_task = Some(opening);
+    let pending = screen(&view, /*width*/ 80, /*height*/ 14);
+    insta::assert_snapshot!(pending.lines().last().unwrap().trim(), @"◌ Opening task…");
+}
+
+#[tokio::test]
 async fn live_center_home_and_end_preserve_selection_across_refreshes() {
     let mut app = make_test_app().await;
     let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
@@ -124,7 +187,7 @@ async fn live_center_keeps_status_order_across_progress_refreshes() {
         thread.updated_at = 4_000_000_100 + step as i64;
         thread.preview = format!("Progress update {step}");
         threads.rotate_left(/*mid*/ 1);
-        app.agents_overview.threads = threads
+        app.threads.overview.threads = threads
             .iter()
             .cloned()
             .map(|thread| (ThreadId::from_string(&thread.id).unwrap(), Some(thread)))
@@ -453,7 +516,8 @@ async fn live_center_columns() {
         Some(vec![current, ThreadId::from_u128(/*value*/ 44)]),
     )]
     .into();
-    app.agents_overview
+    app.threads
+        .overview
         .unread
         .insert(ThreadId::from_u128(/*value*/ 47));
     let mut view = app.agents_overview_view(threads, Some(current));
@@ -938,7 +1002,7 @@ async fn live_center_rename_retains_target_when_status_leaves_filter() -> Result
             assert!(
                 matches!(&rename, AppEvent::RenameAgentsOverviewThread { thread_id, name } if *thread_id == id && name == "Target!")
             );
-            app.agents_overview.threads = threads
+            app.threads.overview.threads = threads
                 .iter()
                 .map(|thread| {
                     (
@@ -1301,7 +1365,8 @@ async fn overview_clears_voice_badge_after_async_close() -> Result<()> {
         "Voice owner",
         ThreadStatus::Idle,
     );
-    app.agents_overview
+    app.threads
+        .overview
         .threads
         .insert(owner, Some(thread.clone()));
     let view = app.agents_overview_view(vec![thread], Some(owner));
@@ -1417,7 +1482,7 @@ async fn workspace_navigation_preserves_the_draft_and_reading_position() -> Resu
     });
     task.updated_at = 4_000_000_000;
     app.agents_overview.initialized.insert(server.backend_id());
-    app.agents_overview.threads.insert(id, Some(task));
+    app.threads.overview.threads.insert(id, Some(task));
     app.agents_overview
         .pins_by_backend
         .insert(server.backend_id(), Some(vec![id]));
@@ -1514,6 +1579,17 @@ async fn workspace_navigation_preserves_the_draft_and_reading_position() -> Resu
             screens.push(format!("{label}\n{screen}"));
         }
     }
+    app.paint_docked_task_opening(&mut tui, id)?;
+    let frame = buffer_text(tui.terminal.previous_buffer());
+    let status = frame
+        .lines()
+        .find(|line| line.contains("retry-fix"))
+        .and_then(|line| line.split_once('│'))
+        .expect("docked task status")
+        .0;
+    insta::assert_snapshot!(status.trim(), @"◌ Opening… · retry-fix");
+    app.finish_docked_task_opening(&tui, id);
+
     let [center, conversation] = wide_styles.as_slice() else {
         panic!("expected both wide focus states");
     };

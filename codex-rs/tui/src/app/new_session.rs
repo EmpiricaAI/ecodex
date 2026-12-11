@@ -96,6 +96,11 @@ impl App {
             &self.loader_overrides,
             &config.config_layer_stack,
         );
+        choices.apply_configured_reviewer(
+            &config.config_layer_stack,
+            self.runtime_approvals_reviewer_override
+                .or(self.harness_overrides.approvals_reviewer),
+        );
         let managed = server.managed_new_thread_defaults();
         choices.apply_model_defaults(managed);
         choices.apply_tier_defaults(managed, defaults);
@@ -226,10 +231,11 @@ impl App {
                 defaults,
             );
         }
-        if let Err(error) = self.apply_runtime_policy_overrides_with_reviewer(
+        if let Err(error) = self.apply_runtime_policy_overrides_from(
             &mut config,
             RuntimePolicyOverrideScope::ExplicitOnly,
             settings.config.approvals_reviewer,
+            &settings.runtime,
         ) {
             if let Some(tui) = cloud_switch {
                 let events = tui.event_stream();

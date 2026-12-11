@@ -3,6 +3,7 @@ use crate::shell::ShellType;
 use codex_protocol_test_support::ContentItemTestExt;
 
 use super::*;
+use codex_environment_id::RegisteredEnvironmentId;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::permissions::FileSystemAccessMode;
 use codex_protocol::permissions::FileSystemPath;
@@ -30,15 +31,19 @@ fn test_abs_path(unix_path: &str) -> AbsolutePathBuf {
     test_path_buf(unix_path).abs()
 }
 
-fn environment(id: &str, cwd: PathUri, shell: impl Into<String>) -> (String, EnvironmentState) {
+fn environment(
+    id: &str,
+    cwd: PathUri,
+    shell: impl Into<String>,
+) -> (RegisteredEnvironmentId, EnvironmentState) {
     (
-        id.to_string(),
+        RegisteredEnvironmentId::new(id),
         EnvironmentState {
             cwd,
             status: EnvironmentStatus::Available,
             error: None,
             shell: Some(shell.into()),
-            is_primary: false,
+            legacy_designation: false,
             filesystem: None,
             network_access: None,
         },
@@ -46,7 +51,7 @@ fn environment(id: &str, cwd: PathUri, shell: impl Into<String>) -> (String, Env
 }
 
 fn environment_state(
-    environments: impl IntoIterator<Item = (String, EnvironmentState)>,
+    environments: impl IntoIterator<Item = (RegisteredEnvironmentId, EnvironmentState)>,
     current_date: Option<String>,
     timezone: Option<String>,
     network: Option<NetworkContext>,
@@ -56,7 +61,7 @@ fn environment_state(
         .into_iter()
         .enumerate()
         .map(|(index, (id, mut environment))| {
-            environment.is_primary = index == 0;
+            environment.legacy_designation = index == 0;
             (id, environment)
         })
         .collect();
@@ -103,21 +108,13 @@ fn serialize_workspace_write_environment_context() {
 
 #[test]
 fn serialize_environment_context_with_foreign_windows_cwd() {
-    let mut context = environment_state(
-        [environment(
-            "remote",
-            PathUri::parse("file:///C:/windows").expect("Windows cwd URI"),
-            "powershell",
-        )],
-        /*current_date*/ None,
-        /*timezone*/ None,
-        /*network*/ None,
-        /*subagents*/ None,
+    let (id, mut remote) = environment(
+        "remote",
+        PathUri::parse("file:///C:/windows").expect("Windows cwd URI"),
+        "powershell",
     );
-    context.per_environment = true;
-    let environment = context.environments.get_mut("remote").unwrap();
-    environment.network_access = Some(NetworkAccess::Enabled);
-    environment.filesystem = Some(
+    remote.network_access = Some(NetworkAccess::Enabled);
+    remote.filesystem = Some(
         FileSystemContext::from_permission_profile(
             &PermissionProfile::Disabled,
             &[PathUri::parse("file:///D:/workspace").expect("Windows workspace root URI")],
@@ -125,6 +122,14 @@ fn serialize_environment_context_with_foreign_windows_cwd() {
         )
         .render(),
     );
+    let mut context = environment_state(
+        [(id, remote)],
+        /*current_date*/ None,
+        /*timezone*/ None,
+        /*network*/ None,
+        /*subagents*/ None,
+    );
+    context.per_environment = true;
 
     assert_eq!(
         context.render().expect_text(),
@@ -459,7 +464,7 @@ fn serialize_environment_context_prefers_environment_shell_when_present() {
 fn powershell_environment() -> EnvironmentsState {
     let cwd = PathUri::from_abs_path(&test_abs_path("/repo"));
     EnvironmentsState {
-        environments: [environment("local", cwd, "powershell")].into(),
+        environments: Environments::Registered(vec![environment("local", cwd, "powershell")]),
         shell_version: Some("5.1".to_string()),
         ..Default::default()
     }
@@ -473,7 +478,11 @@ fn shell_version_diff_restates_shell_from_legacy_snapshot() {
         .0
         .unwrap();
     previous.shell_version = None;
-    previous.environments.get_mut("local").expect("local").shell = None;
+    previous
+        .environments
+        .get_mut(&RegisteredEnvironmentId::new("local"))
+        .expect("local")
+        .shell = None;
     let rendered = current
         .render_fragment_diff(PreviousSectionState::Known(&previous))
         .1

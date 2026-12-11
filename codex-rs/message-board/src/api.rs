@@ -70,6 +70,15 @@ pub trait AgentMessageBoard: Send + Sync {
         request: UpsertChannelRequest,
     ) -> BoxFuture<'_, Result<()>>;
 
+    /// Read the description of one exact channel. Missing channels and descriptions return None.
+    fn channel_description<'a>(
+        &'a self,
+        _caller: ThreadId,
+        _name: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>>> {
+        unsupported("reading a channel description")
+    }
+
     fn list_channels(
         &self,
         caller: ThreadId,
@@ -208,16 +217,19 @@ impl TryFrom<String> for ChannelDescription {
     type Error = CodexErr;
 
     fn try_from(text: String) -> Result<Self> {
-        if text.len() > 512 {
-            return Err(CodexErr::InvalidRequest(
-                "channel descriptions must contain at most 512 UTF-8 bytes".into(),
-            ));
+        if text.len() > Self::MAX_BYTES {
+            return Err(CodexErr::InvalidRequest(format!(
+                "channel descriptions must contain at most {} UTF-8 bytes",
+                Self::MAX_BYTES
+            )));
         }
         Ok(Self(text))
     }
 }
 
 impl ChannelDescription {
+    pub const MAX_BYTES: usize = 512;
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

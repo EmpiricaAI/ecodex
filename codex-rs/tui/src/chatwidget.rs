@@ -644,6 +644,7 @@ pub(crate) struct ChatWidget {
     pending_stream_consolidations: usize,
     /// Copy feedback is discarded with its originating conversation.
     pending_clipboard: Option<clipboard::PendingCopy>,
+    pending_image_paste: Option<clipboard::PendingImagePaste>,
     /// Legacy terminals report auto-repeat as new presses; suppress the burst after a slow paste.
     suppress_image_paste_until: Instant,
     copy_last_response_binding: Vec<KeyBinding>,
@@ -769,7 +770,7 @@ pub(crate) struct ChatWidget {
     // Working directory of the displayed session.
     current_cwd: PathUri,
     current_workspace_roots: Vec<PathUri>,
-    primary_environment_cwd: Option<crate::session_state::EnvironmentCwd>,
+    default_environment_cwd: Option<crate::session_state::EnvironmentCwd>,
     // App-server-backed command runner for status-line workspace metadata lookups.
     workspace_command_runner: Option<WorkspaceCommandRunner>,
     // Instruction source files loaded for the current session, supplied by app-server.

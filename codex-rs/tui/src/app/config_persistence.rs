@@ -4,6 +4,7 @@
 //! and the ChatWidget copy of session settings, keeping persistence-heavy code out of the main app
 //! loop.
 
+use super::resume_preparation::RuntimeOverrides;
 use super::*;
 #[cfg(test)]
 use codex_config::ConfigLayerSource;
@@ -76,27 +77,44 @@ pub(super) fn has_explicit_resume_permission_override(
         || selected.workspace_roots
 }
 
+impl RuntimeOverrides {
+    fn explicit_permissions(&self) -> crate::resume_permissions::ResumePermissions {
+        crate::resume_permissions::ResumePermissions {
+            approvals_reviewer: self.approvals_reviewer.is_some(),
+            approval_policy: matches!(
+                self.approval_policy,
+                Some(RuntimeApprovalPolicyOverride::Explicit(_))
+            ),
+            profile: self.permission_profile.as_ref().is_some_and(|profile| {
+                profile.turn_override == RuntimePermissionProfileTurnOverride::LegacySandbox
+            }),
+            workspace_roots: false,
+            confirm_preset: false,
+        }
+    }
+
+    pub(super) fn resume_permissions(
+        &self,
+        config: &Config,
+        harness: &ConfigOverrides,
+    ) -> crate::resume_permissions::ResumePermissions {
+        let mut selected =
+            crate::resume_permissions::ResumePermissions::from_overrides(config, harness);
+        let explicit = self.explicit_permissions();
+        selected.approvals_reviewer |= explicit.approvals_reviewer;
+        selected.approval_policy |= explicit.approval_policy;
+        selected.profile |= explicit.profile;
+        selected
+    }
+}
+
 impl App {
     pub(super) fn resume_permission_overrides(
         &self,
         config: &Config,
     ) -> crate::resume_permissions::ResumePermissions {
-        let mut permission_overrides = crate::resume_permissions::ResumePermissions::from_overrides(
-            config,
-            &self.harness_overrides,
-        );
-        permission_overrides.approvals_reviewer |=
-            self.runtime_approvals_reviewer_override.is_some();
-        permission_overrides.approval_policy |= matches!(
-            self.runtime_approval_policy_override,
-            Some(RuntimeApprovalPolicyOverride::Explicit(_))
-        );
-        if let Some(profile) = self.runtime_permission_profile_override.as_ref()
-            && profile.turn_override == RuntimePermissionProfileTurnOverride::LegacySandbox
-        {
-            permission_overrides.profile = true;
-        }
-        permission_overrides
+        self.runtime_overrides()
+            .resume_permissions(config, &self.harness_overrides)
     }
 
     pub(super) async fn rebuild_config_for_cwd(&self, cwd: PathBuf) -> Result<Config> {
@@ -268,7 +286,8 @@ impl App {
         }
         self.chat_widget.set_permission_network(network);
         if let Some(thread_id) = self.chat_widget.thread_id() {
-            self.agents_overview
+            self.threads
+                .overview
                 .selected_permission_profiles
                 .insert(thread_id, profile_id.clone());
         }
@@ -320,7 +339,8 @@ impl App {
         };
         let config = self.chat_widget.config_ref();
         let already_selected = !self
-            .agents_overview
+            .threads
+            .overview
             .requested_permission_profiles
             .contains_key(&thread_id)
             && config
@@ -334,7 +354,8 @@ impl App {
                 .approvals_reviewer
                 .is_none_or(|reviewer| config.approvals_reviewer == reviewer);
         if already_selected && selection.profile_id.starts_with(':') {
-            self.agents_overview
+            self.threads
+                .overview
                 .selected_permission_profiles
                 .insert(thread_id, selection.profile_id);
             self.chat_widget.submit_initial_user_message_if_pending();
@@ -352,7 +373,8 @@ impl App {
                 // Omission preserves the active value on update, but uses defaults on start.
                 // Retain effective intent across consecutive requests before confirmation.
                 let previous = self
-                    .agents_overview
+                    .threads
+                    .overview
                     .requested_permission_profiles
                     .get(&thread_id);
                 selection.approval_policy = selection
@@ -363,13 +385,15 @@ impl App {
                     .approvals_reviewer
                     .or_else(|| previous.and_then(|profile| profile.approvals_reviewer))
                     .or(Some(config.approvals_reviewer));
-                self.agents_overview
+                self.threads
+                    .overview
                     .selected_permission_profiles
                     .insert(thread_id, selection.profile_id.clone());
                 // Custom profiles still go to the server so edited definitions are reloaded.
                 // An unchanged selection may not emit a settings notification.
                 if !already_selected {
-                    self.agents_overview
+                    self.threads
+                        .overview
                         .requested_permission_profiles
                         .insert(thread_id, selection.clone());
                 }
@@ -398,11 +422,11 @@ impl App {
     }
 
     pub(super) fn reject_pending_permission_change(&mut self) -> bool {
-        if self
-            .chat_widget
-            .thread_id()
-            .is_some_and(|thread_id| self.pending_server_profiles.contains_key(&thread_id))
-        {
+        if self.chat_widget.thread_id().is_some_and(|thread_id| {
+            self.threads
+                .pending_server_profiles
+                .contains_key(&thread_id)
+        }) {
             self.chat_widget.add_error_message(
                 "Wait for permissions to update before changing permissions.".into(),
             );
@@ -413,6 +437,7 @@ impl App {
 
     pub(super) fn reject_pending_permission_root_switch(&mut self) -> bool {
         if !self
+            .threads
             .pending_server_profiles
             .keys()
             .any(|thread_id| !self.thread_unavailable(*thread_id))
@@ -432,7 +457,8 @@ impl App {
             return None;
         }
         if let Some(selection) = self
-            .agents_overview
+            .threads
+            .overview
             .requested_permission_profiles
             .get(&thread_id)
         {
@@ -447,7 +473,8 @@ impl App {
         let active = config.permissions.active_permission_profile()?;
         if active.id.starts_with(':')
             || (self
-                .agents_overview
+                .threads
+                .overview
                 .selected_permission_profiles
                 .get(&thread_id)
                 != Some(&active.id)
@@ -498,7 +525,8 @@ impl App {
                 .permissions
                 .active_permission_profile()
         {
-            self.agents_overview
+            self.threads
+                .overview
                 .selected_permission_profiles
                 .insert(thread_id, active.id);
         }
@@ -514,6 +542,16 @@ impl App {
         self.refresh_server_version_overview_notice(CODEX_CLI_VERSION);
         // Copy preferences read directly by the live widget. Other preferences have runtime
         // caches and are adopted when the widget is replaced.
+        let terminal_width = self.transcript_reflow.last_observed_width();
+        let previous_width = terminal_width.map(|width| self.chat_widget.history_wrap_width(width));
+        self.chat_widget.local_settings.tui.max_conversation_width =
+            self.local_settings.tui.max_conversation_width;
+        // A config reload can change the wrap width without a terminal resize.
+        if previous_width != terminal_width.map(|width| self.chat_widget.history_wrap_width(width))
+        {
+            self.transcript_reflow.schedule_immediate();
+            self.chat_widget.request_redraw();
+        }
         self.chat_widget
             .local_settings
             .tui
@@ -598,20 +636,22 @@ impl App {
         config: &mut Config,
         scope: RuntimePolicyOverrideScope,
     ) -> Result<()> {
-        self.apply_runtime_policy_overrides_with_reviewer(
+        self.apply_runtime_policy_overrides_from(
             config,
             scope,
             self.config.approvals_reviewer,
+            &self.runtime_overrides(),
         )
     }
 
-    pub(super) fn apply_runtime_policy_overrides_with_reviewer(
+    pub(super) fn apply_runtime_policy_overrides_from(
         &mut self,
         config: &mut Config,
         scope: RuntimePolicyOverrideScope,
         restored_reviewer: ApprovalsReviewer,
+        runtime: &RuntimeOverrides,
     ) -> Result<()> {
-        if let Some(policy) = self.runtime_approval_policy_override
+        if let Some(policy) = runtime.approval_policy
             && (scope == RuntimePolicyOverrideScope::All
                 || matches!(policy, RuntimeApprovalPolicyOverride::Explicit(_)))
             && let Err(err) = config
@@ -627,15 +667,11 @@ impl App {
                 "Failed to carry forward approval policy override: {err}"
             ));
         }
-        let profile_override =
-            self.runtime_permission_profile_override
-                .as_ref()
-                .filter(|profile| {
-                    scope == RuntimePolicyOverrideScope::All
-                        || profile.turn_override
-                            == RuntimePermissionProfileTurnOverride::LegacySandbox
-                });
-        if let Some(reviewer) = self.runtime_approvals_reviewer_override.or_else(|| {
+        let profile_override = runtime.permission_profile.as_ref().filter(|profile| {
+            scope == RuntimePolicyOverrideScope::All
+                || profile.turn_override == RuntimePermissionProfileTurnOverride::LegacySandbox
+        });
+        if let Some(reviewer) = runtime.approvals_reviewer.or_else(|| {
             profile_override
                 .filter(|profile| {
                     profile.turn_override == RuntimePermissionProfileTurnOverride::Preserve
@@ -1200,23 +1236,15 @@ impl App {
         &mut self,
         config: &Config,
         target: &AppServerTarget,
+        runtime: &RuntimeOverrides,
     ) -> bool {
         if target.thread_params_mode() != crate::app_server_session::ThreadParamsMode::Remote {
             return false;
         }
         let explicitly_selected =
             has_explicit_resume_permission_override(config, &self.harness_overrides)
-                || self.runtime_approvals_reviewer_override.is_some()
-                || matches!(
-                    self.runtime_approval_policy_override,
-                    Some(RuntimeApprovalPolicyOverride::Explicit(_))
-                )
-                || self
-                    .runtime_permission_profile_override
-                    .as_ref()
-                    .is_some_and(|profile| {
-                        profile.turn_override == RuntimePermissionProfileTurnOverride::LegacySandbox
-                    });
+                || runtime.explicit_permissions()
+                    != crate::resume_permissions::ResumePermissions::default();
         if explicitly_selected {
             self.add_agents_overview_error(
                 "Permission overrides are not supported when resuming a remote task.".into(),
@@ -2015,7 +2043,7 @@ enabled = false
                 read_only_history: false,
                 thread_settings_confirmed: true,
                 confirmed_permissions: None,
-                primary_environment_cwd: None,
+                default_environment_cwd: None,
                 daybreak_enabled: false,
                 windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
                 thread_id: ThreadId::new(),

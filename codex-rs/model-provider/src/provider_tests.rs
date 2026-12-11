@@ -65,6 +65,7 @@ fn provider_for(base_url: String) -> ModelProviderInfo {
         base_url: Some(base_url),
         supports_openai_builtin_tools: codex_model_provider_info::OpenAiBuiltinTools(false),
         model_catalog_url: None,
+        usage_url: None,
         env_key: None,
         env_key_instructions: None,
         experimental_bearer_token: None,

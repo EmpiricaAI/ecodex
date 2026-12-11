@@ -88,6 +88,7 @@ pub use outcome::GuardianReviewSessionOutcome;
 pub use planned_action::build_guardian_planned_action;
 pub use retry::GuardianReviewSessionLimits;
 pub use retry::run_with_retry;
+pub use retry::should_retry_guardian_review;
 
 pub const MAX_REVIEW_ATTEMPTS: i64 = 3;
 /// Default overall review budget when `auto_review.timeout_ms` is omitted.
@@ -118,7 +119,7 @@ pub use execution::ReviewTurnResult;
 pub use execution::ReviewerRuntime;
 pub use execution::start_review_turn;
 pub use execution::wait_for_guardian_review;
-pub use reconsideration::DenialResample;
+pub use reconsideration::ReviewResponseSelection;
 pub use session::GUARDIAN_REVIEWER_NAME;
 pub use session::is_basic_session_source;
 pub use session::prompt_cache_key_override_for_review_session;

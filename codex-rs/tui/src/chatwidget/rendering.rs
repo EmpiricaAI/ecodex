@@ -219,7 +219,11 @@ impl BlockedThreadNotice<'_> {
 }
 
 impl ChatWidget {
-    pub(crate) fn prepare_composer_images(&mut self, protocol: Option<crate::pets::ImageProtocol>) {
+    pub(crate) fn prepare_composer_images(
+        &mut self,
+        protocol: Option<crate::pets::ImageProtocol>,
+        frames: &crate::tui::FrameRequester,
+    ) {
         self.composer_images = protocol
             .filter(|_| {
                 !self.bottom_pane.composer_local_images().is_empty()
@@ -229,19 +233,32 @@ impl ChatWidget {
                 crate::transcript_image::composer::ComposerImages::for_terminal(
                     protocol,
                     self.composer_images.take(),
+                    frames,
                 )
             });
     }
 
     pub(crate) fn as_renderable(&self) -> RenderableItem<'_> {
-        self.as_renderable_with_options(crate::bottom_pane::ComposerRenderOptions::default())
+        self.as_renderable_with_options(
+            crate::bottom_pane::ComposerRenderOptions::default(),
+            /*backdrop_right_inset*/ 0,
+        )
     }
 
     pub(crate) fn as_renderable_with_options<'a>(
         &'a self,
         options: crate::bottom_pane::ComposerRenderOptions<'a>,
+        backdrop_right_inset: u16,
     ) -> RenderableItem<'a> {
-        let backdrop = self.as_backdrop_renderable(options);
+        let mut backdrop = self.as_backdrop_renderable(options);
+        if backdrop_right_inset > 0 {
+            backdrop = backdrop.inset(Insets::tlbr(
+                /*top*/ 0,
+                /*left*/ 0,
+                /*bottom*/ 0,
+                backdrop_right_inset,
+            ));
+        }
         match self.centered_dialog() {
             Some(dialog) => RenderableItem::Owned(Box::new(crate::bottom_pane::DialogOverlay {
                 backdrop,

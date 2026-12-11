@@ -8,8 +8,6 @@ use codex_app_server_daemon::LifecycleCommand as AppServerLifecycleCommand;
 use codex_app_server_daemon::RemoteControlMode as AppServerRemoteControlMode;
 use codex_arg0::Arg0DispatchPaths;
 use codex_arg0::arg0_dispatch_or_else;
-use codex_chatgpt::apply_command::ApplyCommand;
-use codex_chatgpt::apply_command::run_apply_command;
 use codex_cli::cloud_config;
 use codex_cli::read_access_token_from_stdin;
 use codex_cli::read_api_key_from_stdin;
@@ -19,7 +17,6 @@ use codex_cli::run_login_with_api_key;
 use codex_cli::run_login_with_browser;
 use codex_cli::run_login_with_device_code;
 use codex_cli::run_logout;
-use codex_cloud_tasks::Cli as CloudTasksCli;
 use codex_exec::Cli as ExecCli;
 use codex_exec::Command as ExecCommand;
 use codex_exec::ReviewArgs;
@@ -214,10 +211,6 @@ enum Subcommand {
     #[clap(hide = true)]
     Execpolicy(ExecpolicyCommand),
 
-    /// Apply the latest diff produced by Codex agent as a `git apply` to your local working tree.
-    #[clap(visible_alias = "a")]
-    Apply(ApplyCommand),
-
     /// Resume a previous interactive session (picker by default; use --last to continue the most recent).
     Resume(ResumeCommand),
 
@@ -241,10 +234,6 @@ enum Subcommand {
 
     /// Fork a previous interactive session (picker by default; use --last to fork the most recent).
     Fork(ForkCommand),
-
-    /// [EXPERIMENTAL] Browse tasks from Codex Cloud and apply changes locally.
-    #[clap(name = "cloud", alias = "cloud-tasks")]
-    Cloud(CloudTasksCli),
 
     /// Internal: run the responses API proxy.
     #[clap(hide = true)]
@@ -984,11 +973,11 @@ async fn run_debug_app_server_command(cmd: DebugAppServerCommand) -> anyhow::Res
 
 #[derive(Debug, Default, Parser, Clone)]
 struct FeatureToggles {
-    /// Enable a feature (repeatable). Equivalent to `-c features.<name>=true`.
+    /// Enable a feature (repeatable).
     #[arg(long = "enable", value_name = "FEATURE", action = clap::ArgAction::Append, global = true)]
     enable: Vec<String>,
 
-    /// Disable a feature (repeatable). Equivalent to `-c features.<name>=false`.
+    /// Disable a feature (repeatable).
     #[arg(long = "disable", value_name = "FEATURE", action = clap::ArgAction::Append, global = true)]
     disable: Vec<String>,
 }
@@ -1085,47 +1074,45 @@ fn main() -> anyhow::Result<()> {
     })
 }
 
+// ProxyCommand needs to send EOF to OpenSSH while it can still read stdin.
+// Dropping tokio::io::stdout() leaves the process-wide pipe open. Give the
+// relay sole ownership of that pipe and send any later stdout to the null device.
+fn ssh_stdout() -> anyhow::Result<tokio::fs::File> {
+    let null = std::fs::File::create(if cfg!(windows) { "NUL" } else { "/dev/null" })?;
+    let stdout = filedescriptor::FileDescriptor::redirect_stdio(
+        &null,
+        filedescriptor::StdioDescriptor::Stdout,
+    )?;
+    Ok(tokio::fs::File::from_std(stdout.as_file()?))
+}
+
 async fn dispatch_cli(
     arg0_paths: Arg0DispatchPaths,
     remote_control_disabled: bool,
 ) -> anyhow::Result<Option<impl Future<Output = anyhow::Result<()>>>> {
-    let MultitoolCli {
-        config_overrides: mut root_config_overrides,
-        feature_toggles,
-        remote,
-        mut interactive,
-        subcommand,
-    } = config_override_args::try_parse_from(std::env::args_os())
+    let mut cli = config_override_args::try_parse_from(std::env::args_os())
         .unwrap_or_else(|error| error.exit());
-    // Retain the launch target through TUI exit, even if a launcher changes selection.
-    let daemon_cli_executable = arg0_paths
-        .codex_self_exe
-        .as_ref()
-        .and_then(|path| path.canonicalize().ok());
-    interactive.daemon_cli_executable = daemon_cli_executable
-        .clone()
-        .and_then(|path| AbsolutePathBuf::from_absolute_path(path).ok());
-    if (interactive.cloud.enabled || interactive.cloud.environment.is_some())
+    if (cli.interactive.cloud.enabled || cli.interactive.cloud.environment.is_some())
         && !matches!(
-            subcommand,
-            None | Some(Subcommand::Agents(_) | Subcommand::Resume(_))
+            cli.subcommand,
+            None | Some(Subcommand::Agents(_) | Subcommand::Resume(_) | Subcommand::Exec(_))
         )
     {
-        anyhow::bail!("--cloud supports interactive sessions, agents, and resume");
+        anyhow::bail!("--cloud supports interactive sessions, agents, resume, and exec");
     }
-    if let Some(Subcommand::Fork(command)) = &subcommand
+    if let Some(Subcommand::Fork(command)) = &cli.subcommand
         && (command.config_overrides.0.cloud.enabled
             || command.config_overrides.0.cloud.environment.is_some())
     {
         anyhow::bail!("Cloud does not support fork");
     }
-    reject_unsupported_worktree_for_subcommand(interactive.shared.worktree, &subcommand)?;
+    reject_unsupported_worktree_for_subcommand(cli.interactive.shared.worktree, &cli.subcommand)?;
     // ecodex: install or refresh the bundled empirica plugin before a session
     // starts. The prebuilt channels ship binaries only, so without this an
     // install runs as plain codex. Session-starting commands only, so admin
     // commands (`mcp list`, `login`, ...) see the config as it is. Never fatal.
     if matches!(
-        subcommand,
+        cli.subcommand,
         None | Some(Subcommand::Exec(_) | Subcommand::Resume(_) | Subcommand::Fork(_))
     ) {
         match find_codex_home()
@@ -1142,9 +1129,27 @@ async fn dispatch_cli(
             Err(err) => eprintln!("WARNING: could not install the empirica plugin: {err}"),
         }
     }
-    // Fold --enable/--disable into config overrides so they flow to all subcommands.
-    let toggle_overrides = feature_toggles.to_overrides()?;
-    root_config_overrides.raw_overrides.extend(toggle_overrides);
+    if !matches!(&cli.subcommand, Some(Subcommand::AppServer(_))) {
+        cli.interactive.shared.override_usage =
+            codex_utils_cli::OverrideUsage::capture(&cli.config_overrides)
+                .map_err(anyhow::Error::msg)?;
+    }
+    config_override_args::expand_flags(&mut cli)?;
+    let MultitoolCli {
+        config_overrides: mut root_config_overrides,
+        feature_toggles: _,
+        remote,
+        mut interactive,
+        subcommand,
+    } = cli;
+    // Retain the launch target through TUI exit, even if a launcher changes selection.
+    let daemon_cli_executable = arg0_paths
+        .codex_self_exe
+        .as_ref()
+        .and_then(|path| path.canonicalize().ok());
+    interactive.daemon_cli_executable = daemon_cli_executable
+        .clone()
+        .and_then(|path| AbsolutePathBuf::from_absolute_path(path).ok());
     let agents_options = match &subcommand {
         Some(Subcommand::Agents(options)) => Some(options),
         _ => None,
@@ -1177,11 +1182,6 @@ async fn dispatch_cli(
         interactive.no_daemon |= options.no_daemon;
     }
     let root_strict_config = interactive.strict_config;
-    if !matches!(subcommand, Some(Subcommand::Resume(_))) {
-        interactive
-            .shared
-            .take_auto_review_config_overrides(&mut root_config_overrides);
-    }
     reject_root_strict_config_for_subcommand(root_strict_config, &subcommand)?;
     if let Some(subcommand) = subcommand.as_ref() {
         profile_v2_for_subcommand(&interactive, subcommand)?;
@@ -1232,7 +1232,7 @@ async fn dispatch_cli(
             )));
         }
         Some(Subcommand::TcpTunnel(args)) if args.token_file.is_some() => {
-            codex_tcp_tunnel::run_ssh_proxy_from_file(args, tokio::io::stdout()).await?;
+            codex_tcp_tunnel::run_ssh_proxy_from_file(args, ssh_stdout()?).await?;
         }
         Some(Subcommand::TcpTunnel(args)) => {
             let config =
@@ -1260,11 +1260,17 @@ async fn dispatch_cli(
                 .run(codex_tcp_tunnel::run_ssh_proxy(
                     args,
                     access_token,
-                    tokio::io::stdout(),
+                    ssh_stdout()?,
                 ))
                 .await??;
         }
         Some(Subcommand::Exec(mut exec_cli)) => {
+            exec_cli.cloud.inherit(interactive.cloud);
+            if exec_cli.cloud.enabled
+                && (interactive.approval_policy.is_some() || interactive.web_search)
+            {
+                anyhow::bail!("--cloud uses server-managed permissions and web search");
+            }
             if let Some(root_endpoint) = &root_remote
                 && let Some(exec_endpoint) = &exec_cli.remote
                 && root_endpoint != exec_endpoint
@@ -1871,19 +1877,6 @@ async fn dispatch_cli(
             )
             .await?;
         }
-        Some(Subcommand::Cloud(mut cloud_cli)) => {
-            reject_remote_mode_for_subcommand(
-                root_remote.as_deref(),
-                root_remote_auth_token_env.as_deref(),
-                "cloud",
-            )?;
-            prepend_config_flags(
-                &mut cloud_cli.config_overrides,
-                root_config_overrides.clone(),
-            );
-            codex_cloud_tasks::run_main(cloud_cli, arg0_paths.codex_linux_sandbox_exe.clone())
-                .await?;
-        }
         Some(Subcommand::Sandbox(SandboxCommand {
             host: mut sandbox_cli,
             subcommand,
@@ -2005,18 +1998,6 @@ async fn dispatch_cli(
                 run_execpolicycheck(cmd)?
             }
         },
-        Some(Subcommand::Apply(mut apply_cli)) => {
-            reject_remote_mode_for_subcommand(
-                root_remote.as_deref(),
-                root_remote_auth_token_env.as_deref(),
-                "apply",
-            )?;
-            prepend_config_flags(
-                &mut apply_cli.config_overrides,
-                root_config_overrides.clone(),
-            );
-            run_apply_command(apply_cli, /*cwd*/ None).await?;
-        }
         Some(Subcommand::ResponsesApiProxy(args)) => {
             reject_remote_mode_for_subcommand(
                 root_remote.as_deref(),
@@ -2480,7 +2461,7 @@ fn reject_root_strict_config_for_subcommand(
 /// unsupported subcommands need an explicit post-parse reject path.
 ///
 /// `Some(...)` returns the user-facing command name fragment to embed in the
-/// rejection error, such as `cloud` or `app-server proxy`. `None` means the
+/// rejection error, such as `mcp` or `app-server proxy`. `None` means the
 /// selected command is allowed to inherit root `--strict-config`.
 fn unsupported_subcommand_name_for_strict_config(
     subcommand: &Option<Subcommand>,
@@ -2515,11 +2496,9 @@ fn unsupported_subcommand_name_for_strict_config(
         Some(Subcommand::Logout(_)) => Some("logout"),
         Some(Subcommand::Completion(_)) => Some("completion"),
         Some(Subcommand::Update) => Some("update"),
-        Some(Subcommand::Cloud(_)) => Some("cloud"),
         Some(Subcommand::Sandbox(_)) => Some("sandbox"),
         Some(Subcommand::Debug(_)) => Some("debug"),
         Some(Subcommand::Execpolicy(_)) => Some("execpolicy"),
-        Some(Subcommand::Apply(_)) => Some("apply"),
         Some(Subcommand::ResponsesApiProxy(_)) => Some("responses-api-proxy"),
         Some(Subcommand::Features(_)) => Some("features"),
         Some(Subcommand::TcpTunnel(_)) => Some("tcp-tunnel"),
@@ -2757,31 +2736,8 @@ fn finalize_resume_interactive(
     interactive.resume_show_all = show_all;
     interactive.resume_include_non_interactive = include_non_interactive;
 
-    // Extract the preset before merging launch flags so it cannot erase root permissions
-    // or force an embedded server. Keep its position relative to explicit -c overrides.
-    if interactive.auto_review || resume_cli.auto_review {
-        let overrides_root_permissions = resume_cli.auto_review;
-        let mut config = root_config_overrides.clone();
-        interactive
-            .shared
-            .take_auto_review_config_overrides(&mut config);
-        config
-            .raw_overrides
-            .extend(resume_cli.config_overrides.raw_overrides.iter().cloned());
-        resume_cli
-            .shared
-            .take_auto_review_config_overrides(&mut config);
-        interactive.resume_approval_preset = Some(codex_tui::ResumeApprovalPreset {
-            config,
-            overrides_root_permissions,
-        });
-    }
-
-    // Merge resume-scoped flags and overrides with highest precedence.
-    merge_interactive_cli_flags(&mut interactive, resume_cli);
-
-    // Propagate any root-level config overrides (e.g. `-c key=value`).
     prepend_config_flags(&mut interactive.config_overrides, root_config_overrides);
+    merge_interactive_cli_flags(&mut interactive, resume_cli);
 
     interactive
 }
@@ -2810,11 +2766,8 @@ fn finalize_fork_interactive(
     interactive.fork_session_id = fork_session_id;
     interactive.fork_show_all = show_all;
 
-    // Merge fork-scoped flags and overrides with highest precedence.
-    merge_interactive_cli_flags(&mut interactive, fork_cli);
-
-    // Propagate any root-level config overrides (e.g. `-c key=value`).
     prepend_config_flags(&mut interactive.config_overrides, root_config_overrides);
+    merge_interactive_cli_flags(&mut interactive, fork_cli);
 
     interactive
 }
@@ -2844,7 +2797,31 @@ fn finalize_session_archive_interactive(
 /// Merge flags provided to runtime wrapper commands so they take precedence over any root-level
 /// flags. Only overrides fields explicitly set on the subcommand-scoped CLI. Also appends
 /// `-c key=value` overrides with highest precedence.
-fn merge_interactive_cli_flags(interactive: &mut TuiCli, subcommand_cli: TuiCli) {
+fn merge_interactive_cli_flags(interactive: &mut TuiCli, mut subcommand_cli: TuiCli) {
+    // Extract the preset before merging launch flags so it cannot erase root permissions
+    // or force an embedded server. Keep its position relative to explicit -c overrides.
+    if interactive.auto_review || subcommand_cli.auto_review {
+        let overrides_root_permissions = subcommand_cli.auto_review;
+        let mut config = interactive.config_overrides.clone();
+        interactive
+            .shared
+            .take_auto_review_config_overrides(&mut config);
+        config.raw_overrides.extend(
+            subcommand_cli
+                .config_overrides
+                .raw_overrides
+                .iter()
+                .cloned(),
+        );
+        subcommand_cli
+            .shared
+            .take_auto_review_config_overrides(&mut config);
+        interactive.initial_approval_preset = Some(codex_tui::InitialApprovalPreset {
+            config,
+            overrides_root_permissions,
+        });
+    }
+
     let TuiCli {
         mut cloud,
         shared,
@@ -2854,21 +2831,15 @@ fn merge_interactive_cli_flags(interactive: &mut TuiCli, subcommand_cli: TuiCli)
         no_alt_screen,
         no_daemon,
         prompt,
-        mut config_overrides,
+        config_overrides,
         ..
     } = subcommand_cli;
     cloud.inherit(std::mem::take(&mut interactive.cloud));
     interactive.cloud = cloud;
-    let subcommand_auto_review = shared.auto_review;
     interactive
         .shared
         .apply_subcommand_overrides(shared.into_inner());
-    interactive
-        .shared
-        .take_auto_review_config_overrides(&mut config_overrides);
-    if subcommand_auto_review {
-        interactive.approval_policy = None;
-    } else if let Some(approval) = approval_policy {
+    if let Some(approval) = approval_policy {
         interactive.approval_policy = Some(approval);
     }
     if web_search {
@@ -3076,16 +3047,12 @@ enabled = true
     fn finalize_fork_from_args(args: &[&str]) -> TuiCli {
         let cli = MultitoolCli::try_parse_from(args).expect("parse");
         let MultitoolCli {
-            mut interactive,
-            config_overrides: mut root_overrides,
+            interactive,
+            config_overrides: root_overrides,
             subcommand,
             feature_toggles: _,
             remote: _,
         } = cli;
-        interactive
-            .shared
-            .take_auto_review_config_overrides(&mut root_overrides);
-
         let Subcommand::Fork(ForkCommand {
             session_id,
             last,
@@ -3375,11 +3342,15 @@ enabled = true
     }
 
     #[test]
-    fn not_so_yolo_alias_is_hidden_from_help() {
-        for args in [&["codex", "--help"][..], &["codex", "exec", "--help"][..]] {
+    fn approve_for_me_help_explains_interactive_scope_and_hides_alias() {
+        for (args, interactive) in [
+            (&["codex", "--help"][..], true),
+            (&["codex", "exec", "--help"][..], false),
+        ] {
             let help = help_from_args(args);
-
             assert!(!help.contains("--not-so-yolo"), "{help}");
+            assert_eq!(help.contains("initial conversation"), interactive, "{help}");
+            assert_eq!(help.contains("codex agents"), interactive, "{help}");
         }
     }
 
@@ -3458,7 +3429,7 @@ enabled = true
             Some(codex_utils_cli::ApprovalModeCliArg::Never)
         );
         assert!(interactive.config_overrides.raw_overrides.is_empty());
-        let preset = interactive.resume_approval_preset.unwrap();
+        let preset = interactive.initial_approval_preset.unwrap();
         assert!(!preset.overrides_root_permissions);
         assert_eq!(
             preset.config.raw_overrides,
@@ -3471,31 +3442,36 @@ enabled = true
     }
 
     #[test]
-    fn resume_preset_preserves_root_permissions_for_later_sessions() {
-        let interactive = finalize_resume_from_args(&[
-            "codex",
-            "--ask-for-approval",
-            "never",
-            "--sandbox",
-            "read-only",
-            "resume",
-            "--approve-for-me",
-        ]);
-        assert_matches!(
-            interactive.approval_policy,
-            Some(codex_utils_cli::ApprovalModeCliArg::Never)
-        );
-        assert_matches!(
-            interactive.sandbox_mode,
-            Some(codex_utils_cli::SandboxModeCliArg::ReadOnly)
-        );
-        assert!(interactive.config_overrides.raw_overrides.is_empty());
-        assert!(
-            interactive
-                .resume_approval_preset
-                .unwrap()
-                .overrides_root_permissions
-        );
+    fn approve_for_me_preserves_root_permissions_for_later_sessions() {
+        for (command, finalize) in [
+            ("resume", finalize_resume_from_args as fn(&[&str]) -> TuiCli),
+            ("fork", finalize_fork_from_args as fn(&[&str]) -> TuiCli),
+        ] {
+            let interactive = finalize(&[
+                "codex",
+                "--ask-for-approval",
+                "never",
+                "--sandbox",
+                "read-only",
+                command,
+                "--approve-for-me",
+            ]);
+            assert_matches!(
+                interactive.approval_policy,
+                Some(codex_utils_cli::ApprovalModeCliArg::Never)
+            );
+            assert_matches!(
+                interactive.sandbox_mode,
+                Some(codex_utils_cli::SandboxModeCliArg::ReadOnly)
+            );
+            assert!(interactive.config_overrides.raw_overrides.is_empty());
+            assert!(
+                interactive
+                    .initial_approval_preset
+                    .unwrap()
+                    .overrides_root_permissions
+            );
+        }
     }
 
     #[test]

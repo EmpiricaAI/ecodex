@@ -204,7 +204,14 @@ pub(super) fn with_updated_function_input(
 
     match &invocation.environments {
         ToolEnvironments::Arguments(environments) => {
+            let original = function_hook_tool_input(arguments);
             for (field, environment) in environments {
+                // An array can select a different computer for each entry. Preserve the
+                // whole field so a hook cannot change which file goes with which computer.
+                if let Some(value @ Value::Array(_)) = original.get(*field) {
+                    preserve_hook_selector(&mut updated_input, field, value.clone())?;
+                    continue;
+                }
                 preserve_hook_selector(
                     &mut updated_input,
                     field,
@@ -394,7 +401,7 @@ pub(crate) struct PreToolUsePayload {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PostToolUsePayload {
-    /// Local execution cwd used by hook input; remote tools retain the host fallback.
+    /// Effective execution cwd; dispatch retains the host fallback for remote tools' local hooks.
     pub(crate) tool_cwd: Option<PathUri>,
     /// Hook-facing tool name model.
     ///
@@ -403,6 +410,7 @@ pub(crate) struct PostToolUsePayload {
     pub(crate) tool_name: HookToolName,
     /// The originating tool-use id exposed at `tool_use_id`.
     pub(crate) tool_use_id: String,
+    pub(crate) parent_tool_use_id: Option<String>,
     /// Tool-specific input exposed at `tool_input`.
     pub(crate) tool_input: Value,
     /// Tool result exposed at `tool_response`.
@@ -903,7 +911,13 @@ impl ToolRegistry {
             Ok(environments) => environments,
             Err(err) => return Err(fail_before_execution(dispatch_trace, &invocation, err).await),
         };
-        match apply_pre_tool_use(tool.as_ref(), &mut invocation).await {
+        match apply_pre_tool_use(
+            tool.as_ref(),
+            &mut invocation,
+            crate::hook_runtime::PreToolUseContextPolicy::Publish,
+        )
+        .await
+        {
             Ok(()) => {}
             Err(PreToolUseError::Blocked(message)) => {
                 if tool.is_builtin_control_tool() {
@@ -1029,9 +1043,7 @@ impl ToolRegistry {
 
         let log_payload = tool_log_payload(&invocation.payload, &invocation.source);
 
-        // ecodex (goal f0004294): time the tool call for the PostToolUseFailure
-        // hook payload below.
-        let tool_call_started_at = std::time::Instant::now();
+        let handler_started_at = Instant::now();
         let mut result = otel
             .log_tool_result_with_tags(
                 &tool_name,
@@ -1060,79 +1072,74 @@ impl ToolRegistry {
             });
         }
         emit_metric_for_tool_read(&invocation, success);
-        let post_tool_use_payload = if success {
-            result
-                .as_mut()
-                .ok()
-                .and_then(|result| result.post_tool_use_payload.take())
-        } else {
-            None
-        };
-        let post_tool_use_outcome = if let Some(post_tool_use_payload) = post_tool_use_payload {
-            Some(
-                run_post_tool_use_hooks(
-                    &invocation.session,
-                    invocation.step_context.as_ref(),
-                    post_tool_use_payload,
-                    &invocation.environments.hook_ids(),
-                )
-                .or_cancel_tool(&cancellation_token)
-                .await?,
-            )
-        } else {
-            if !success {
-                // ecodex addition (goal f0004294): fire PostToolUseFailure
-                // so plugin handlers can capture the failure as a dead-end
-                // calibration signal. Informational only — does not redirect
-                // the agent loop. (2026-05 sync: upstream's dispatch no longer
-                // exposes the handler/output_preview/duration locals our HEAD
-                // block used, so we derive the failure preview from `result`
-                // and the duration from the timer above; matcher_aliases +
-                // tool_input are best-effort empty for this informational hook.)
-                let failure_preview = match &result {
-                    Ok(tool_result) => tool_result.result.log_output(),
-                    Err(err) => err.to_string(),
-                };
-                run_post_tool_use_failure_hooks(
-                    &invocation.session,
-                    &invocation.turn,
-                    invocation.call_id.to_string(),
-                    tool_name.name.clone(),
-                    Vec::new(),
-                    serde_json::Value::Null,
-                    failure_preview,
-                    tool_call_started_at.elapsed().as_millis() as u64,
-                )
-                .await;
-            }
-            None
-        };
-        if let Some(outcome) = &post_tool_use_outcome {
-            record_additional_contexts(
-                &invocation.session,
-                &invocation.turn,
-                outcome.additional_contexts.clone(),
-            )
-            .or_cancel_tool(&cancellation_token)
-            .await?;
-        }
-
         // A PostToolUse block rejects the result, not the already-completed tool execution.
         let lifecycle_outcome = match &result {
-            _ if tool.finishes_on_cancellation()
-                && invocation.cancellation_token.is_cancelled() =>
-            {
-                ToolCallOutcome::Aborted
-            }
             Ok(result) if result.result.was_aborted() => ToolCallOutcome::Aborted,
             Ok(_) => ToolCallOutcome::Completed { success },
+            Err(FunctionCallError::Blocked(_)) => ToolCallOutcome::Blocked,
+            Err(FunctionCallError::FailedBeforeExecution(_)) => ToolCallOutcome::Failed {
+                handler_executed: false,
+            },
             Err(_) => ToolCallOutcome::Failed {
                 handler_executed: true,
             },
         };
-        drop(invocation_guard);
-        notify_tool_finish_if_unclaimed(&invocation, call_state.as_deref(), lifecycle_outcome)
+        let finish = async {
+            let outcome = if tool.finishes_on_cancellation() && cancellation_token.is_cancelled() {
+                ToolCallOutcome::Aborted
+            } else {
+                lifecycle_outcome
+            };
+            drop(invocation_guard);
+            notify_tool_finish_if_unclaimed(&invocation, call_state.as_deref(), outcome).await;
+        };
+        if !success {
+            // ecodex addition (goal f0004294): fire PostToolUseFailure so plugin
+            // handlers can capture the failure as a dead-end calibration signal.
+            // Informational only: it does not redirect the agent loop.
+            // matcher_aliases and tool_input are best-effort empty.
+            let failure_preview = match &result {
+                Ok(tool_result) => tool_result.result.log_output(),
+                Err(err) => err.to_string(),
+            };
+            run_post_tool_use_failure_hooks(
+                &invocation.session,
+                &invocation.turn,
+                invocation.call_id.to_string(),
+                tool_name.name.clone(),
+                Vec::new(),
+                serde_json::Value::Null,
+                failure_preview,
+                handler_started_at.elapsed().as_millis() as u64,
+            )
             .await;
+        }
+        let payload = if success && let Ok(output) = &mut result {
+            output.post_tool_use_payload.take()
+        } else {
+            None
+        };
+        let post = apply_post_tool_use(&invocation, payload);
+        let post_tool_use_outcome = if let Ok(output) = &mut result
+            && output.result.committed_tool_name().is_some()
+        {
+            // The caller can drop its completion future while a post-hook waits.
+            finish.await;
+            match post.await {
+                Ok(outcome) => outcome,
+                Err(_) => {
+                    output.result = Box::new(AbortedToolOutput::by_user(
+                        &tool_name,
+                        handler_started_at.elapsed().as_secs_f32().max(0.1),
+                    ));
+                    None
+                }
+            }
+        } else {
+            let outcome = post.await?;
+            finish.await;
+            outcome
+        };
 
         match result {
             Ok(result) if result.result.was_aborted() => {
@@ -1236,6 +1243,7 @@ pub(crate) enum PreToolUseError {
 pub(crate) async fn apply_pre_tool_use(
     tool: &dyn CoreToolRuntime,
     invocation: &mut ToolInvocation,
+    context_policy: crate::hook_runtime::PreToolUseContextPolicy,
 ) -> Result<(), PreToolUseError> {
     let Some(payload) = tool.pre_tool_use_payload(invocation) else {
         return Ok(());
@@ -1246,11 +1254,12 @@ pub(crate) async fn apply_pre_tool_use(
     let outcome = run_pre_tool_use_hooks(
         &invocation.session,
         &invocation.step_context,
-        invocation.call_id.to_string(),
-        &payload.tool_name,
-        &payload.tool_input,
+        &invocation.call_id,
+        /*parent_tool_use_id*/ None,
+        &payload,
         cwd,
         &invocation.environments.hook_ids(),
+        context_policy,
     )
     .or_cancel_tool(&invocation.cancellation_token)
     .await
@@ -1277,6 +1286,32 @@ pub(crate) async fn apply_pre_tool_use(
     }
 }
 
+/// Only cancellation returns an error. Hook feedback and vetoes are outcomes.
+async fn apply_post_tool_use(
+    invocation: &ToolInvocation,
+    payload: Option<PostToolUsePayload>,
+) -> Result<Option<codex_hooks::PostToolUseOutcome>, FunctionCallError> {
+    let Some(payload) = payload else {
+        return Ok(None);
+    };
+    let outcome = run_post_tool_use_hooks(
+        &invocation.session,
+        invocation.step_context.as_ref(),
+        payload,
+        &invocation.environments.hook_ids(),
+    )
+    .or_cancel_tool(&invocation.cancellation_token)
+    .await?;
+    record_additional_contexts(
+        &invocation.session,
+        &invocation.turn,
+        outcome.additional_contexts.clone(),
+    )
+    .or_cancel_tool(&invocation.cancellation_token)
+    .await?;
+    Ok(Some(outcome))
+}
+
 pub(super) fn function_post_tool_use_payload(
     invocation: &ToolInvocation,
     result: &dyn ToolOutput,
@@ -1290,6 +1325,7 @@ pub(super) fn function_post_tool_use_payload(
         tool_cwd: result.post_tool_use_cwd(),
         tool_name,
         tool_use_id: result.post_tool_use_id(&invocation.call_id),
+        parent_tool_use_id: None,
         tool_input: result
             .post_tool_use_input(&invocation.payload)
             .unwrap_or_else(|| function_hook_tool_input(arguments)),

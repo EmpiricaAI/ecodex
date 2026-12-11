@@ -78,6 +78,7 @@ async fn run_lifecycle_modal<T>(
                     .is_some();
                 match event {
                     tui::TuiEvent::Key(key) if dashboard_active => {
+                        let key = app.resolve_key_layout(tui, key);
                         if let Some(key) = app.route_key_chord_event(tui, key) {
                             if dock_owns_input {
                                 if let Some(view) = &mut app.agents_overview.workspace.view {
@@ -210,11 +211,12 @@ impl App {
         action: AgentsOverviewAction,
     ) {
         let Some(thread) = self
-            .agents_overview
+            .threads
+            .overview
             .threads
             .get(&thread_id)
             .and_then(Option::as_ref)
-            .or_else(|| self.agents_overview.search_matches.get(&thread_id))
+            .or_else(|| self.threads.overview.search_matches.get(&thread_id))
         else {
             return;
         };
@@ -275,7 +277,7 @@ impl App {
         let mut removed = HashSet::from([thread_id]);
         loop {
             let previous_len = removed.len();
-            for (id, thread) in &self.agents_overview.threads {
+            for (id, thread) in &self.threads.overview.threads {
                 let Some(thread) = thread else { continue };
                 let parent = thread
                     .parent_thread_id
@@ -321,7 +323,7 @@ impl App {
         let primary_thread_id = self.primary_thread_id;
         let events = tui.event_stream();
         self.prepare_agents_overview_removal(&HashSet::from([thread_id]));
-        let hidden = self.agents_overview.hidden_threads.insert(thread_id);
+        let hidden = self.threads.overview.hidden_threads.insert(thread_id);
         {
             let mut state = self
                 .agents_overview
@@ -389,7 +391,7 @@ impl App {
         };
         let outcome = run_lifecycle_modal(tui, self, operation, events).await;
         if hidden {
-            self.agents_overview.hidden_threads.remove(&thread_id);
+            self.threads.overview.hidden_threads.remove(&thread_id);
         }
         self.agents_overview
             .view_state
@@ -412,12 +414,15 @@ impl App {
             self.prepare_agents_overview_removal(&removed);
             for removed_id in removed {
                 self.remove_agents_overview_thread(removed_id);
-                self.agents_overview.activity.remove(&removed_id);
-                self.agents_overview.last_messages.remove(&removed_id);
-                self.agents_overview.usage.remove(&removed_id);
-                self.agents_overview.refresh_thread_ids.remove(&removed_id);
+                self.threads.overview.activity.remove(&removed_id);
+                self.threads.overview.last_messages.remove(&removed_id);
+                self.threads.overview.usage.remove(&removed_id);
+                self.threads.overview.refresh_thread_ids.remove(&removed_id);
                 self.agents_overview.input_states.remove(&removed_id);
-                self.agents_overview.dispatched_requests.remove(&removed_id);
+                self.threads
+                    .overview
+                    .dispatched_requests
+                    .remove(&removed_id);
             }
         }
         if attempted {

@@ -235,6 +235,8 @@ pub enum Feature {
     CwdRelativeTurnDiffs,
     /// Enable runtime metrics snapshots via a manual reader.
     RuntimeMetrics,
+    /// Record the causes consumed by successful MCP runtime refreshes.
+    McpRefreshReasonTelemetry,
     /// Capture internal direct-tool dependency paths for turn attribution.
     CriticalPathTiming,
     /// Enable startup memory extraction and file-backed memory consolidation.
@@ -385,6 +387,10 @@ pub enum Feature {
     /// Requirements-only gate: this should be set from requirements, not user config.
     /// Permission does not establish Voice availability or provider support.
     InAppVoice,
+    /// Allow clients to offer pets. This does not select or show a pet.
+    Pets,
+    /// Allow creating custom pets. Clients must also check that pets are allowed.
+    PetsCreation,
     /// Allow desktop apps to run local automations.
     ///
     /// Requirements-only gate: this should be set from requirements, not user config.
@@ -1577,6 +1583,12 @@ pub const FEATURES: &[FeatureSpec] = &[
         default_enabled: false,
     },
     FeatureSpec {
+        id: Feature::McpRefreshReasonTelemetry,
+        key: "mcp_refresh_reason_telemetry",
+        stage: Stage::UnderDevelopment,
+        default_enabled: false,
+    },
+    FeatureSpec {
         id: Feature::CriticalPathTiming,
         key: "critical_path_timing",
         stage: Stage::UnderDevelopment,
@@ -2103,6 +2115,18 @@ pub const FEATURES: &[FeatureSpec] = &[
     FeatureSpec {
         id: Feature::InAppVoice,
         key: "in_app_voice",
+        stage: Stage::Stable,
+        default_enabled: true,
+    },
+    FeatureSpec {
+        id: Feature::Pets,
+        key: "pets",
+        stage: Stage::Stable,
+        default_enabled: true,
+    },
+    FeatureSpec {
+        id: Feature::PetsCreation,
+        key: "pets_creation",
         stage: Stage::Stable,
         default_enabled: true,
     },

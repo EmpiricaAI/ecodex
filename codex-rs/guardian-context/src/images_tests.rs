@@ -221,14 +221,7 @@ fn file_images_are_selected_from_history_sources() {
     let context = CollectedContext {
         sections: vec![ContextSection::TranscriptImages(selected)],
     }
-    .compose_prepared(
-        ContextPresentation::Async,
-        PreparedTranscript {
-            items: Vec::new(),
-            omission_note: None,
-            truncations: Vec::new(),
-        },
-    )
+    .compose_prepared(ContextPresentation::Async, PreparedTranscript::default())
     .unwrap();
     assert_eq!(
         context
@@ -301,6 +294,7 @@ fn fixed_screenshot_admission_accounts_for_required_and_optional_calls() {
                     omitted_bytes: 0,
                 }),
                 ContextSection::PlannedAction(PlannedAction {
+                    arguments_truncated: false,
                     kind: action.clone(),
                     reason: None,
                     tool_descriptions: None,

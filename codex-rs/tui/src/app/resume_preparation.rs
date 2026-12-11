@@ -19,6 +19,17 @@ pub(super) struct BackendSettings {
     pub(super) config: Config,
     pub(super) local_settings: crate::local_settings::LocalSettings,
     pub(super) target: AppServerTarget,
+    pub(super) runtime: RuntimeOverrides,
+}
+
+/// Interactive overrides belong to the backend where they were selected. Launch flags
+/// remain on App. Stage a snapshot so a failed switch leaves the current choices intact.
+#[derive(Clone, Default)]
+pub(super) struct RuntimeOverrides {
+    pub(super) working_directory: Option<PathBuf>,
+    pub(super) approval_policy: Option<RuntimeApprovalPolicyOverride>,
+    pub(super) approvals_reviewer: Option<ApprovalsReviewer>,
+    pub(super) permission_profile: Option<RuntimePermissionProfileOverride>,
 }
 
 /// The settings source for a resume attempt.
@@ -29,6 +40,15 @@ pub(super) struct BackendSettings {
 pub(super) enum ResumeSource<'a> {
     Active,
     Backend(&'a BackendSettings),
+}
+
+impl ResumeSource<'_> {
+    pub(super) fn runtime_overrides(self, app: &App) -> RuntimeOverrides {
+        match self {
+            Self::Active => app.runtime_overrides(),
+            Self::Backend(settings) => settings.runtime.clone(),
+        }
+    }
 }
 
 pub(super) struct PreparedResume {
@@ -87,6 +107,22 @@ pub(super) type CloudResumeOutcome = Result<(
 )>;
 
 impl App {
+    pub(super) fn runtime_overrides(&self) -> RuntimeOverrides {
+        RuntimeOverrides {
+            working_directory: self.runtime_working_directory_override.clone(),
+            approval_policy: self.runtime_approval_policy_override,
+            approvals_reviewer: self.runtime_approvals_reviewer_override,
+            permission_profile: self.runtime_permission_profile_override.clone(),
+        }
+    }
+
+    pub(super) fn adopt_runtime_overrides(&mut self, runtime: RuntimeOverrides) {
+        self.runtime_working_directory_override = runtime.working_directory;
+        self.runtime_approval_policy_override = runtime.approval_policy;
+        self.runtime_approvals_reviewer_override = runtime.approvals_reviewer;
+        self.runtime_permission_profile_override = runtime.permission_profile;
+    }
+
     fn interrupted_replies(&self) -> impl Iterator<Item = ((&str, &str), &str)> {
         self.transcript_cells.iter().filter_map(|cell| {
             let agent = cell
@@ -107,7 +143,7 @@ impl App {
         }
         let (AppServerRequestHandle::Cloud(handle), Some(channel)) = (
             app_server.request_handle(),
-            self.thread_event_channels.get(&thread_id),
+            self.threads.thread_event_channels.get(&thread_id),
         ) else {
             return;
         };
@@ -412,6 +448,7 @@ impl App {
             || !self.chat_widget.thread_stream_disconnected
             || self.reconnect.offline
             || self
+                .threads
                 .thread_event_channels
                 .get(&thread_id)
                 .is_none_or(|channel| {
@@ -581,6 +618,7 @@ impl App {
             config: self.config.clone(),
             local_settings: self.local_settings.clone(),
             target: self.app_server_target.clone(),
+            runtime: self.runtime_overrides(),
         }
     }
 
@@ -594,7 +632,12 @@ impl App {
         if !matches!(thread.status, codex_app_server_protocol::ThreadStatus::Idle) {
             return None;
         }
-        let mut blank = self.agents_overview.blank_sessions.get(&thread_id)?.clone();
+        let mut blank = self
+            .threads
+            .overview
+            .blank_sessions
+            .get(&thread_id)?
+            .clone();
 
         // A turn can start while this backend is parked, without the TUI seeing it.
         let paginated = matches!(
@@ -649,7 +692,8 @@ impl App {
         source: ResumeSource<'_>,
     ) -> std::result::Result<PreparedResume, AppRunControl> {
         if self
-            .agents_overview
+            .threads
+            .overview
             .pending_archives
             .contains_key(&target_session.thread_id)
         {
@@ -665,14 +709,22 @@ impl App {
         let (mut resume_config, local_settings) = self
             .resume_config_for_target(tui, app_server, target_session, source)
             .await?;
-        if let Err(error) = self.apply_runtime_policy_overrides(
+        let runtime = source.runtime_overrides(self);
+        let reviewer = match source {
+            ResumeSource::Active => self.config.approvals_reviewer,
+            ResumeSource::Backend(settings) => settings.config.approvals_reviewer,
+        };
+        if let Err(error) = self.apply_runtime_policy_overrides_from(
             &mut resume_config,
             RuntimePolicyOverrideScope::ExplicitOnly,
+            reviewer,
+            &runtime,
         ) {
             self.add_session_picker_error(format!("{error:#}"));
             return Err(AppRunControl::Continue);
         }
-        let permission_overrides = self.resume_permission_overrides(&resume_config);
+        let permission_overrides =
+            runtime.resume_permissions(&resume_config, &self.harness_overrides);
         let model_settings = self.resume_model_settings(&resume_config);
 
         if let Some(history_mode) = target_session.history_mode {
@@ -681,7 +733,11 @@ impl App {
         let thread_id = target_session.thread_id;
         let live_blank = if matches!(source, ResumeSource::Backend(_))
             && self.backend_registry.owner(thread_id) == Some(app_server.backend_id())
-            && self.agents_overview.blank_sessions.contains_key(&thread_id)
+            && self
+                .threads
+                .overview
+                .blank_sessions
+                .contains_key(&thread_id)
             && let Ok(thread) = self
                 .wait_for_opening_task(
                     tui,

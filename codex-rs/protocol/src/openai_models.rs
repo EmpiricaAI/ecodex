@@ -525,6 +525,9 @@ pub struct ModelInfo {
     /// When absent, preserve the runtime's `multi_agent_v2.non_code_mode_only` setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multi_agent_tools_in_code_mode: Option<bool>,
+    /// Select structured ALL_TOOLS entries; when absent, preserve the runtime feature setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_mode_all_tools_schema: Option<bool>,
 }
 
 /// Where model metadata was obtained during local catalog resolution.
@@ -678,6 +681,10 @@ pub struct ToolMessages {
     pub indirect_description_prefixes: Option<IndirectDescriptionPrefixes>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub send_user_message_async: Option<ToolMessage>,
+    /// Freeform async messages. The legacy send_user_message_async key configures
+    /// request_user_input_async.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_message_to_user_async: Option<ToolMessage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multi_agent: Option<MultiAgentToolMessages>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -715,8 +722,8 @@ pub struct ToolMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<CodexCachedStr>,
     /// Complete JSON Schema encoded as a string. Consumed by Multi-Agent V2 tools, Code Mode wait,
-    /// request_user_input_async (the send_user_message_async catalog key), MCP resource helpers,
-    /// and Memento V2 tools.
+    /// request_user_input_async (the send_user_message_async catalog key),
+    /// send_message_to_user_async, MCP resource helpers, and Memento V2 tools.
     /// Uses the harness's supported schema subset; unrecognized keywords are ignored.
     /// Missing, null, invalid or unsupported structures, or a root without `type: "object"`
     /// retains the harness parameters. Schema semantics must remain API-compatible.
@@ -1261,6 +1268,7 @@ mod tests {
             multi_agent_version: None,
             multi_agent_reasoning_effort: None,
             multi_agent_tools_in_code_mode: None,
+            code_mode_all_tools_schema: None,
         }
     }
     #[test]
@@ -2000,6 +2008,20 @@ mod tests {
             json["multi_agent_tools_in_code_mode"] = serde_json::to_value(value).unwrap();
             let mut expected = base.clone();
             expected.multi_agent_tools_in_code_mode = value;
+            assert_eq!(serde_json::from_value::<ModelInfo>(json).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn model_info_preserves_code_mode_all_tools_schema_presence() {
+        let base = test_model(/*spec*/ None);
+        let base_json = serde_json::to_value(&base).expect("serialize model");
+        assert!(base_json.get("code_mode_all_tools_schema").is_none());
+        for value in [None, Some(false), Some(true)] {
+            let mut json = base_json.clone();
+            json["code_mode_all_tools_schema"] = serde_json::to_value(value).unwrap();
+            let mut expected = base.clone();
+            expected.code_mode_all_tools_schema = value;
             assert_eq!(serde_json::from_value::<ModelInfo>(json).unwrap(), expected);
         }
     }

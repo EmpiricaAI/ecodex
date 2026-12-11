@@ -39,6 +39,14 @@ mod vim_search;
 pub(crate) use vim_search::VimSearchKeymap;
 
 #[cfg(test)]
+#[path = "keymap/consent_tests.rs"]
+mod consent_tests;
+
+#[cfg(test)]
+#[path = "keymap/unicode_tests.rs"]
+mod unicode_tests;
+
+#[cfg(test)]
 #[path = "keymap/conflict_tests.rs"]
 mod conflict_tests;
 
@@ -666,6 +674,65 @@ macro_rules! default_bindings {
 }
 
 impl RuntimeKeymap {
+    /// Resolve the layout before a fixed shortcut can intercept a configured
+    /// binding on the focused surface. Key capture needs the original character.
+    pub(crate) fn resolve_layout(
+        &self,
+        event: KeyEvent,
+        matcher: &KeyChordMatcher,
+        contexts: impl FnOnce() -> KeymapContextSet,
+    ) -> KeyEvent {
+        let Some(fallback) = key_hint::base_layout_shortcut(event) else {
+            return event;
+        };
+        let contexts = contexts();
+        if contexts.captures_raw_keys() {
+            return event;
+        }
+        // List and approval surfaces reserve Ctrl+C for cancellation even when
+        // the active layout character is configured as an approval shortcut.
+        if (contexts.contains(KeymapContext::Approval) || contexts.contains(KeymapContext::List))
+            && fallback.code == KeyCode::Char('c')
+        {
+            return fallback;
+        }
+        // Use the press identity for matching even when the terminal reports
+        // a repeat or release. The dispatched event keeps its original kind.
+        let press = KeyEvent {
+            kind: crossterm::event::KeyEventKind::Press,
+            ..event
+        };
+        if self.has_single_binding(press, contexts) {
+            return event;
+        }
+        match matcher.clone().advance(press, &self.chords, contexts) {
+            KeyChordMatch::Pending(_) | KeyChordMatch::Completed(_) | KeyChordMatch::Cancelled => {
+                event
+            }
+            KeyChordMatch::Ignored | KeyChordMatch::PassThrough => fallback,
+        }
+    }
+
+    /// Ctrl paste is reserved. Alt paste yields to any active binding or chord prefix.
+    pub(crate) fn allows_image_paste(&self, event: KeyEvent, contexts: KeymapContextSet) -> bool {
+        if event.modifiers.contains(KeyModifiers::CONTROL) {
+            return true;
+        }
+        let contexts = contexts
+            .with(KeymapContext::Global)
+            .with(KeymapContext::Chat);
+        !self.has_single_binding(event, contexts)
+            && !self.chords.bindings.iter().any(|binding| {
+                contexts.contains_action(binding.action)
+                    && chord_stroke_matches(binding.chord.prefix, event)
+            })
+    }
+
+    pub(crate) fn has_single_binding(&self, event: KeyEvent, contexts: KeymapContextSet) -> bool {
+        runtime_action_bindings(self)
+            .any(|action| contexts.contains_action(action.id) && action.bindings.is_pressed(event))
+    }
+
     /// Return built-in defaults.
     ///
     /// This is a convenience for tests and bootstrapping UI state before user
@@ -2258,6 +2325,44 @@ impl RuntimeKeymap {
     /// 2. Contexts with hard-coded sequence behavior, such as edit-previous
     ///    backtracking, intentionally stay outside this configurable keymap.
     fn validate_conflicts(&self) -> Result<(), String> {
+        // Non-ASCII characters can alias denial or cancellation keys on another
+        // layout, including plain UTF-8 input without physical-key metadata.
+        // Keep consent shortcuts ASCII and validate resolved strokes so
+        // chord completions and every expanded leader prefix obey the same rule.
+        // Composer submit/queue also accept MCP elicitation text forms.
+        for action in runtime_action_bindings(self).filter(|action| {
+            matches!(
+                (action.id.context, action.id.action),
+                (KeymapContext::List, "accept")
+                    | (KeymapContext::Composer, "submit" | "queue")
+                    | (
+                        KeymapContext::Chat,
+                        "next_permission_mode" | "previous_permission_mode"
+                    )
+                    | (
+                        KeymapContext::Approval,
+                        "approve" | "approve_for_session" | "approve_for_prefix"
+                    )
+            )
+        }) {
+            let mut strokes = action.bindings.iter().copied().chain(
+                self.chords
+                    .bindings
+                    .iter()
+                    .filter(|binding| binding.action == action.id)
+                    .flat_map(|binding| [binding.chord.prefix, binding.chord.completion]),
+            );
+            if strokes.any(|binding| {
+                let (code, _) = binding.parts();
+                matches!(code, KeyCode::Char(ch) if !ch.is_ascii())
+            }) {
+                let path = action.id.config_path();
+                return Err(format!(
+                    "Invalid `{path}`: non-ASCII bindings can alias denial or cancellation keys \
+on another keyboard layout. Choose an ASCII key for consent actions."
+                ));
+            }
+        }
         for (action, bindings) in [
             ("global.change_host", &self.app.change_host),
             (
@@ -3189,6 +3294,11 @@ fn parse_keybinding(spec: &str) -> Option<KeyBinding> {
         key_name.push_str(trailing);
     }
 
+    if let Ok(ch) = key_name.parse() {
+        let (key, modifiers) =
+            key_hint::normalize_non_ascii_key_parts(KeyCode::Char(ch), modifiers);
+        return Some(KeyBinding::new(key, modifiers));
+    }
     let key = match key_name.as_str() {
         "enter" => KeyCode::Enter,
         "tab" => KeyCode::Tab,
@@ -3205,7 +3315,6 @@ fn parse_keybinding(spec: &str) -> Option<KeyBinding> {
         "page-down" => KeyCode::PageDown,
         "space" => KeyCode::Char(' '),
         "minus" => KeyCode::Char('-'),
-        other if other.len() == 1 => KeyCode::Char(char::from(other.as_bytes()[0])),
         other if other.starts_with('f') => {
             let number = other[1..].parse::<u8>().ok()?;
             if (1..=MAX_FUNCTION_KEY).contains(&number) {

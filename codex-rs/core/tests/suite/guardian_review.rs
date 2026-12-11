@@ -59,6 +59,7 @@ use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::protocol::ThreadSource;
 use codex_protocol::protocol::TurnAbortReason;
 use codex_protocol::user_input::UserInput;
+use codex_thread_store::LoadThreadHistoryParams;
 use core_test_support::fs_wait;
 use core_test_support::responses::assert_parent_turn;
 use core_test_support::responses::assert_root_turn;
@@ -627,13 +628,20 @@ for (const phase of ["before", "after"]) {
     Ok(())
 }
 
-#[test_case(false, &[], true; "without parent checkpoint")]
-#[test_case(false, &[], false; "without native agent review")]
-#[test_case(true, &[], false; "reuse parent checkpoint and newer authorization")]
-#[test_case(false, &["rate_limit_exceeded", "rate_limit_exceeded"], false; "failed compaction preserves pending evidence")]
+enum ReviewHistory {
+    ParentWindow,
+    ParentCheckpoint,
+    IndependentTranscript,
+}
+
+#[test_case(ReviewHistory::ParentWindow, &[], true; "without parent checkpoint")]
+#[test_case(ReviewHistory::ParentWindow, &[], false; "without native agent review")]
+#[test_case(ReviewHistory::ParentCheckpoint, &[], false; "reuse parent checkpoint and newer authorization")]
+#[test_case(ReviewHistory::IndependentTranscript, &[], false; "reviewer omits its own transcript")]
+#[test_case(ReviewHistory::ParentWindow, &["rate_limit_exceeded", "rate_limit_exceeded"], false; "failed compaction preserves pending evidence")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guardian_review_recovers_after_compaction(
-    with_parent_checkpoint: bool,
+    history: ReviewHistory,
     compaction_errors: &[&str],
     review_agent_calls: bool,
 ) -> Result<()> {
@@ -645,6 +653,7 @@ async fn guardian_review_recovers_after_compaction(
 
     let server = start_mock_server().await;
     let summary = "Guardian retained the user's standing authorization.";
+    let with_parent_checkpoint = matches!(history, ReviewHistory::ParentCheckpoint);
     let with_child_reply = !with_parent_checkpoint && compaction_errors.is_empty();
     let store = Arc::new(codex_thread_store::InMemoryThreadStore::default());
     let mut builder = test_codex()
@@ -668,6 +677,12 @@ async fn guardian_review_recovers_after_compaction(
             });
         })
         .with_config(move |config| {
+            if matches!(history, ReviewHistory::IndependentTranscript) {
+                config
+                    .features
+                    .disable(Feature::GuardianReuseParentCompaction)
+                    .expect("use independent review history");
+            }
             if with_child_reply {
                 config.update_plan_enabled = true;
                 config
@@ -894,6 +909,27 @@ async fn guardian_review_recovers_after_compaction(
         assert_eq!(replies(guardian_requests[2]), retained);
     }
     if let Some(compact_request) = compact_requests.first() {
+        let reviewer = test
+            .thread_store
+            .load_latest_model_context(LoadThreadHistoryParams {
+                thread_id: serde_json::from_value(
+                    compact_request.body_json()["client_metadata"]["thread_id"].clone(),
+                )?,
+                include_archived: false,
+            })
+            .await?;
+        let checkpoint = reviewer
+            .items
+            .iter()
+            .find_map(|item| match item {
+                RolloutItem::Compacted(checkpoint) => Some(checkpoint),
+                _ => None,
+            })
+            .context("expected a persisted reviewer compaction")?;
+        assert_eq!(checkpoint.guardian_history, None);
+        assert!(checkpoint.replacement_history.iter().flatten().any(|entry| {
+            matches!(&entry.item, ResponseItem::Compaction { encrypted_content, .. } if encrypted_content == summary)
+        }));
         assert!(
             compact_request
                 .message_input_texts("user")
@@ -2676,11 +2712,15 @@ async fn guardian_denial_rejects_tool_call_with_rationale(
         "sandbox_permissions": SandboxPermissions::RequireEscalated,
         "justification": "Exercise Guardian denial routing.",
     });
+    // This message exceeds the per-entry cap but fits in the transcript once shortened.
+    let prior_sentence = "Earlier investigation. ";
+    let prior_message = prior_sentence.repeat(2_000);
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-parent-tool-denied"),
+                ev_assistant_message("parent-investigation", &prior_message),
                 ev_function_call(
                     "exec-call-denied",
                     "exec_command",
@@ -2734,7 +2774,11 @@ async fn guardian_denial_rejects_tool_call_with_rationale(
             }),
         )
         .await?;
+    let mut review_id = None;
     wait_for_event(&test.codex, |event| {
+        if let EventMsg::GuardianAssessment(assessment) = event {
+            review_id = Some(assessment.id.clone());
+        }
         matches!(event, EventMsg::TurnComplete(_))
     })
     .await;
@@ -2808,10 +2852,22 @@ async fn guardian_denial_rejects_tool_call_with_rationale(
                     if Some(text.as_str()) == record["decision"].as_str())
             }))
         }));
+        assert_eq!(record.get("reviewer_request_id"), Some(&Value::Null));
+        let transcript = guardian_request.message_input_texts("user").concat();
+        let (_, delivered) = transcript
+            .lines()
+            .filter_map(|line| line.split_once("] assistant: "))
+            .find(|(_, body)| body.starts_with(prior_sentence))
+            .expect("Guardian should receive the earlier assistant message");
+        assert!(delivered.len() < prior_message.len());
+        let removed = prior_message.len() - delivered.len();
         assert_eq!(
             json!({
+                "review_id": record["review_id"],
                 "reviewed_thread_id": record["reviewed_thread_id"],
                 "reviewer_thread_id": record["reviewer_thread_id"],
+                "reviewer_response_id": record["reviewer_response_id"],
+                "truncated": record["truncated"],
                 "status": record["status"],
                 "decision": serde_json::from_str::<serde_json::Value>(
                     record["decision"].as_str().expect("raw Guardian decision"),
@@ -2819,8 +2875,11 @@ async fn guardian_denial_rejects_tool_call_with_rationale(
                 "context_omitted": record["context_omitted"],
             }),
             json!({
+                "review_id": review_id.expect("Guardian assessment"),
                 "reviewed_thread_id": test.session_configured.thread_id,
                 "reviewer_thread_id": guardian_request.body_json()["client_metadata"]["thread_id"],
+                "reviewer_response_id": "resp-guardian-denied",
+                "truncated": {"per_item": {"transcript_messages": removed}, "holistic": {}},
                 "status": "denied",
                 "decision": {
                     "risk_level": "high",

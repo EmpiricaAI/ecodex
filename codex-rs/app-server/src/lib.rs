@@ -155,6 +155,10 @@ mod thread_status;
 mod transport;
 mod turn_admission;
 mod turn_cost_worker;
+#[cfg(test)]
+mod turn_metadata;
+#[cfg(test)]
+mod turn_metadata_extractors;
 mod user_verification;
 mod user_verification_response;
 
@@ -827,6 +831,7 @@ pub async fn run_main_with_transport_options(
             codex_core::statsig::StatsigSurface::AppServer,
             codex_core::statsig::HostIdentity::ServingAccount {
                 auth: Arc::clone(&auth_manager),
+                runtime_auth_slot: runtime_auth_slot.clone(),
                 default_analytics_enabled,
             },
         )

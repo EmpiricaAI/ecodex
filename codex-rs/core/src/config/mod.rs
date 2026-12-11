@@ -1549,6 +1549,7 @@ impl From<&Config> for ImageGenerationSettings {
             provider: config.model_provider.clone(),
             http_client_factory: config.http_client_factory(),
             gif_enabled: config.features.image_generation_animation_enabled(),
+            per_environment_context: config.features.enabled(Feature::PerEnvironmentContext),
             deferred: config.features.defer_image_generation_enabled()
                 && !config
                     .code_mode
@@ -3640,6 +3641,7 @@ impl Config {
             allow_managed_hooks_only: _,
             allow_appshots: _,
             allow_remote_control: _,
+            allow_local: _,
             computer_use: _,
             feature_requirements,
             managed_hooks: _,
@@ -4229,21 +4231,6 @@ impl Config {
             );
             approval_policy = constrained_approval_policy.value();
         }
-        let approvals_reviewer_was_explicit =
-            approvals_reviewer_override.is_some() || cfg.approvals_reviewer.is_some();
-        let mut approvals_reviewer = approvals_reviewer_override
-            .or(cfg.approvals_reviewer)
-            .unwrap_or(ApprovalsReviewer::User);
-        let requested_approvals_reviewer = approvals_reviewer;
-        if !approvals_reviewer_was_explicit
-            && let Err(err) = constrained_approvals_reviewer.can_set(&approvals_reviewer)
-        {
-            tracing::warn!(
-                error = %err,
-                "default approvals reviewer is disallowed by requirements; falling back to required default"
-            );
-            approvals_reviewer = constrained_approvals_reviewer.value();
-        }
         let web_search_mode = resolve_web_search_mode(&cfg, &features, &constrained_web_search_mode);
         let web_search_config = resolve_web_search_config(&cfg);
         let experimental_request_user_input_enabled =
@@ -4650,12 +4637,6 @@ impl Config {
                 })
                 .map_err(std::io::Error::from)?;
         }
-        apply_requirement_constrained_value(
-            "approvals_reviewer",
-            approvals_reviewer,
-            &mut constrained_approvals_reviewer,
-            &mut startup_warnings,
-        )?;
         let permission_profile_was_constrained = apply_requirement_constrained_value(
             "permission_profile",
             permission_profile,
@@ -4678,6 +4659,20 @@ impl Config {
             // permissions after requirements forced a fallback.
             active_permission_profile = None;
             profile_workspace_roots.clear();
+        }
+        let requested_approvals_reviewer = approvals_reviewer_override.or(cfg.approvals_reviewer);
+        if let Some(reviewer) = requested_approvals_reviewer {
+            apply_requirement_constrained_value(
+                "approvals_reviewer",
+                reviewer,
+                &mut constrained_approvals_reviewer,
+                &mut startup_warnings,
+            )?;
+        } else if let Err(err) = constrained_approvals_reviewer.set(ApprovalsReviewer::User) {
+            tracing::warn!(
+                error = %err,
+                "default approvals reviewer is disallowed by requirements; falling back to required default"
+            );
         }
         apply_requirement_constrained_value(
             "web_search_mode",
@@ -4852,9 +4847,8 @@ impl Config {
             explicit_permission_profile_mode,
             custom_permission_profiles,
             approvals_reviewer: constrained_approvals_reviewer.value(),
-            requested_approvals_reviewer: (requested_approvals_reviewer
-                != constrained_approvals_reviewer.value())
-            .then_some(requested_approvals_reviewer),
+            requested_approvals_reviewer: requested_approvals_reviewer
+                .filter(|reviewer| *reviewer != constrained_approvals_reviewer.value()),
             enforce_residency: enforce_residency.value,
             notify: cfg.notify,
             base_instructions,
@@ -5564,13 +5558,32 @@ pub fn log_dir(cfg: &Config) -> std::io::Result<PathBuf> {
 }
 
 #[cfg(test)]
-#[path = "config_tests.rs"]
-mod tests;
+mod config_fixture;
+
+#[cfg(test)]
+#[path = "agent_config_tests.rs"]
+mod agent_config_tests;
 
 #[cfg(test)]
 #[path = "config_loader_tests.rs"]
 mod config_loader_tests;
 
 #[cfg(test)]
-#[path = "runtime_auth_tests.rs"]
-mod runtime_auth_tests;
+#[path = "managed_config_tests.rs"]
+mod managed_config_tests;
+
+#[cfg(test)]
+#[path = "mcp_config_tests.rs"]
+mod mcp_config_tests;
+
+#[cfg(test)]
+#[path = "permission_profile_tests.rs"]
+mod permission_profile_tests;
+
+#[cfg(test)]
+#[path = "provider_and_auth_tests.rs"]
+mod provider_and_auth_tests;
+
+#[cfg(test)]
+#[path = "runtime_settings_tests.rs"]
+mod runtime_settings_tests;

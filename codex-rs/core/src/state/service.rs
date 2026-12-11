@@ -44,6 +44,7 @@ use codex_rollout::state_db::StateDbHandle;
 use codex_rollout_trace::ThreadTraceContext;
 use codex_sandboxing::policy_transforms::merge_permission_profiles;
 use codex_skills_extension::HostSkillsService;
+use codex_state::SessionModelIdMapping;
 use codex_thread_store::LiveThread;
 use codex_thread_store::ThreadStore;
 use codex_utils_git_discovery::GitRootDiscovery;
@@ -125,6 +126,7 @@ pub(crate) struct SessionServices {
     /// via `NtfyListenerRegistry::abort`.
     pub(crate) ntfy_listener_registry: Arc<crate::ntfy_listener::NtfyListenerRegistry>,
     pub(crate) tool_search_handler_cache: ToolSearchHandlerCache,
+    pub(crate) model_id_mapping: Arc<SessionModelIdMapping>,
     pub(crate) turn_environments: Arc<ThreadEnvironments>,
 }
 

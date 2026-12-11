@@ -3,9 +3,11 @@
 //! Loaded-thread queries report reply attachments, not retained resume metadata.
 
 mod auth;
+mod cloud_project;
 mod events;
 mod idle;
 mod requests;
+pub(crate) use requests::list_turns;
 mod thread_title;
 
 use crate::AppServerClient;
@@ -34,6 +36,7 @@ use tokio::sync::oneshot;
 pub use auth::connect;
 pub use auth::connect_cli;
 pub use auth::validate_cli_config;
+pub use cloud_project::project_from_local_cwd;
 pub(super) use thread_title::CloudTitleClient;
 
 type ReplyStream = BoxStream<'static, Result<cloud::Event, cloud::Error>>;
@@ -664,7 +667,7 @@ async fn run_worker_with_prepared(
     }
 }
 
-fn request_result(result: Result<Value>) -> crate::RequestResult {
+pub(crate) fn request_result(result: Result<Value>) -> crate::RequestResult {
     result.map_err(|error| protocol::JSONRPCErrorError {
         code: if error
             .downcast_ref::<requests::UnsupportedOperation>()

@@ -6,6 +6,7 @@ use crate::chatwidget::rate_limits::NUDGE_MODEL_SLUG;
 use crate::chatwidget::rate_limits::get_limits_duration;
 use crate::chatwidget::realtime::tests::activate_voice_for_thread;
 use codex_app_server_protocol::SpendControlLimitSnapshot;
+use codex_app_server_protocol::SpendControlUnit;
 use codex_app_server_protocol::ThreadUsage;
 use pretty_assertions::assert_eq;
 use ratatui::Terminal;
@@ -1214,6 +1215,7 @@ async fn rolling_rate_limit_snapshot_preserves_prior_individual_limit() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     let mut usage_limits = snapshot(/*percent*/ 10.0);
     usage_limits.individual_limit = Some(SpendControlLimitSnapshot {
+        unit: SpendControlUnit::Credit,
         limit: "25000".to_string(),
         used: "8000".to_string(),
         remaining_percent: 68,
@@ -1429,7 +1431,8 @@ async fn custom_provider_warns_from_turn_without_rate_limit_switch_prompt() {
     let notice = chat.usage_notice(/*width*/ 160).unwrap().to_string();
     insta::assert_snapshot!(notice, @"⚠ weekly limit: only 4% left");
 
-    let mut sparse = snapshot(/*percent*/ 10.0);
+    let mut sparse = snapshot(/*percent*/ 40.0);
+    sparse.primary.as_mut().unwrap().window_duration_mins = Some(300);
     sparse.secondary = sparse.primary.take();
     chat.on_rolling_rate_limit_snapshot(sparse);
     assert_eq!(
@@ -1437,9 +1440,23 @@ async fn custom_provider_warns_from_turn_without_rate_limit_switch_prompt() {
         notice
     );
 
+    usage.primary.as_mut().unwrap().window_duration_mins = None;
     usage.primary.as_mut().unwrap().used_percent = 10;
     chat.on_rolling_rate_limit_snapshot(usage);
     assert!(chat.usage_notice(/*width*/ 160).is_none());
+
+    chat.dispatch_command(SlashCommand::Status);
+    let status = render_bottom_popup(&chat, /*width*/ 100);
+    let limits = status
+        .lines()
+        .filter(|line| line.contains("limit:"))
+        .map(|line| line.trim_matches(['│', ' ']))
+        .collect::<Vec<_>>()
+        .join("\n");
+    insta::assert_snapshot!(limits, @r"
+    Weekly limit:        [██████████████████░░] 90% left
+    5h limit:            [████████████░░░░░░░░] 60% left
+    ");
 }
 
 #[tokio::test]
@@ -4953,7 +4970,7 @@ async fn session_configured_clears_goal_status_footer() {
         read_only_history: false,
         thread_settings_confirmed: true,
         confirmed_permissions: None,
-        primary_environment_cwd: None,
+        default_environment_cwd: None,
         daybreak_enabled: false,
         windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
         thread_id: ThreadId::new(),

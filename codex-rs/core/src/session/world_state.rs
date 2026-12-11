@@ -220,6 +220,7 @@ impl Session {
         let extension_metrics = super::extension_metrics::from_session_telemetry(
             step_context.session_telemetry.clone(),
         );
+        // Prediction forks keep the parent's tool declarations and announce disabled MCP separately.
         let preserve_parent_tool_declarations =
             !new_window && self.preserve_parent_tool_declarations();
         if incremental_tools && !preserve_parent_tool_declarations {
@@ -291,14 +292,18 @@ impl Session {
                 .config
                 .features
                 .enabled(Feature::PerEnvironmentContext);
-            let mut environments = step_context
-                .environments
-                .turn_environments()
-                .map(Some)
-                .collect::<Vec<_>>();
-            if !per_environment {
-                environments.truncate(1);
-            }
+            let mut environments = if per_environment {
+                step_context
+                    .environments
+                    .turn_environments()
+                    .map(Some)
+                    .collect::<Vec<_>>()
+            } else {
+                // TODO(anp): Include each environment's effective policy in the shared instructions.
+                vec![EnvironmentsState::legacy_display_environment(
+                    &step_context.environments,
+                )]
+            };
             // Until a computer is ready, describe the thread defaults without assigning
             // those permissions to a computer whose configuration is still unknown.
             if environments.is_empty() {
@@ -411,8 +416,9 @@ impl Session {
                     turn_context,
                     &step_context.environments,
                     current_date,
+                    /*mapping*/ None,
                 )
-                .await
+                .await?
                 .with_subagents(environment_subagents),
             );
         }
@@ -464,16 +470,18 @@ impl Session {
             .config
             .features
             .enabled(Feature::DeferredToolWorldState)
+            && !preserve_parent_tool_declarations
         {
             world_state.add_section(ToolsState::new(
                 step_context.tool_router.deferred_tool_namespaces(),
                 Arc::clone(&extension_metrics),
             ));
         }
-        let environments = step_context.environments.to_selections();
+        let environments = step_context.environments.all_selections();
         let previous_world_state = self.state.lock().await.history.world_state_checkpoint();
         for contributor in self.services.extensions.context_contributors() {
-            for section in contributor
+            let started = std::time::Instant::now();
+            let sections = contributor
                 .contribute_world_state(WorldStateContributionInput {
                     thread_id: self.thread_id(),
                     turn_id: turn_context.sub_id.as_str(),
@@ -486,8 +494,11 @@ impl Session {
                     step_store: &step_context.extension_data,
                     previous_world_state: previous_world_state.as_ref().map(|state| &state.state),
                 })
-                .await
-            {
+                .await;
+            turn_context
+                .turn_timing_state
+                .add_world_state_wait(contributor.trace_name(), started.elapsed());
+            for section in sections {
                 world_state.add_extension_section(section);
             }
         }

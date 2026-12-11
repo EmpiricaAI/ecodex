@@ -30,6 +30,7 @@ use codex_app_server_protocol::CreditsSnapshot;
 use codex_app_server_protocol::RateLimitSnapshot;
 use codex_app_server_protocol::RateLimitWindow;
 use codex_app_server_protocol::SpendControlLimitSnapshot;
+use codex_app_server_protocol::SpendControlUnit;
 use codex_config::LoaderOverrides;
 use codex_config::types::AuthCredentialsStoreMode;
 use codex_model_provider_info::ModelProviderAwsAuthInfo;
@@ -66,6 +67,7 @@ fn stale_monthly_limit_marks_fresh_rolling_snapshot_stale() {
         normal_model_slug: None,
         captured_at: now,
         primary: Some(RateLimitWindowDisplay {
+            captured_at: now,
             used_percent: 20.0,
             resets_at_unix: None,
             resets_at: Some("soon".to_string()),
@@ -1079,6 +1081,7 @@ async fn status_snapshot_includes_enterprise_monthly_credit_limit() {
         secondary: None,
         credits: None,
         individual_limit: Some(SpendControlLimitSnapshot {
+            unit: SpendControlUnit::Credit,
             limit: "25000".to_string(),
             used: "8000".to_string(),
             remaining_percent: 68,

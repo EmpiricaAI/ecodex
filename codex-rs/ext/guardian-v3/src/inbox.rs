@@ -219,11 +219,12 @@ impl ActorInbox {
         codex_message_board::paginate(page, state.channels.iter().cloned())
     }
 
+    /// Returns whether this call started delivery for a new channel.
     pub(super) async fn set_subscription(
         self: &Arc<Self>,
         channel: String,
         change: SubscriptionChange,
-    ) -> CodexResult<()> {
+    ) -> CodexResult<bool> {
         if change == SubscriptionChange::Subscribe {
             codex_message_board::validate_channel(&channel)?;
         }
@@ -233,18 +234,21 @@ impl ActorInbox {
         let mut subscribers = self.delivery.subscribers();
         match change {
             SubscriptionChange::Subscribe => {
-                state.channels.insert(channel.clone());
+                if !state.channels.insert(channel.clone()) {
+                    return Ok(false);
+                }
                 subscribers
                     .entry(channel)
                     .or_default()
                     .insert(self.id, Arc::downgrade(self));
+                Ok(true)
             }
             SubscriptionChange::Unsubscribe => {
                 state.channels.remove(&channel);
                 unsubscribe(&mut subscribers, &channel, self.id);
+                Ok(false)
             }
         }
-        Ok(())
     }
 
     #[cfg(test)]
@@ -305,11 +309,10 @@ impl ActorInbox {
                 "board returned an incomplete evidence page"
             );
             while *delivered < end {
-                let pending = positions
-                    .iter()
-                    .zip(&texts)
-                    .skip(*delivered - start)
-                    .map(|((ordinal, _), text)| (*ordinal, text.as_str()));
+                let pending =
+                    positions.iter().zip(&texts).skip(*delivered - start).map(
+                        |((ordinal, message_id), text)| (*ordinal, *message_id, text.as_str()),
+                    );
                 let (item, count) = evidence_batch(pending, policy)?;
                 admit(vec![item]).await?;
                 *delivered += count;

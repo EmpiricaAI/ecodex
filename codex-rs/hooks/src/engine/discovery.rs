@@ -538,6 +538,7 @@ pub fn validate_environment_hooks(
     let source = crate::EnvironmentHookSource {
         environment_id: environment_id.to_owned(),
         cwd: cwd.clone(),
+        tool_cwd: None,
         hooks: hooks.clone(),
     };
     let discovered = discover_environment_hooks(vec![source], /*display_order*/ 0);
@@ -604,6 +605,7 @@ fn append_environment_hooks(
         handler.source_path = super::HandlerSourcePath::Environment {
             environment_id: source.environment_id.clone(),
             cwd: source.cwd.clone(),
+            tool_cwd: source.tool_cwd.clone(),
             source_path: path.clone().into(),
         };
     }
