@@ -142,7 +142,17 @@ jobs:
           cargo nextest run -p codex-tui --no-fail-fast -E
           'not (test(=chatwidget::tests::bedrock_catalog_tests::bedrock_astra_model_and_reasoning_pickers)
           | test(=app::sidebar_subagents::status::tests::opens_agent_transcript_beside_parent_and_returns_to_chooser)
-          | test(=app::tests::navigation_reconnect::reconnect_daemon_command_center_after_socket_replacement_without_a_conversation))'
+          | test(=app::tests::navigation_reconnect::reconnect_daemon_command_center_after_socket_replacement_without_a_conversation)
+          | test(startup_color_reply_idle_escape_preserves))'
+
+      # Upstream's two idle-Escape tests budget 1.2 s from the startup query to
+      # the search prompt and retry three times. Alongside the whole suite on a
+      # shared runner ecodex's startup took 1.2 to 2.0 s, so both failed on
+      # three attempts in two runs; alone they pass in 1.7 s. They keep their
+      # coverage here, run by themselves.
+      - name: codex-tui startup-timing tests (alone)
+        if: ${{ !cancelled() }}
+        run: cargo nextest run -p codex-tui --no-fail-fast --test-threads 1 -E 'test(startup_color_reply_idle_escape_preserves)'
 
       - name: Disk after the suites
         if: ${{ always() }}
