@@ -217,7 +217,16 @@ async fn approval_preset_is_scoped_to_the_initial_thread() -> Result<()> {
         terminal.wait_for_screen("· Approve for me")?;
         terminal.write_input(b"\x1b[200~/new\x1b[201~\r")?;
         terminal.wait_for_screen("never")?;
-        terminal.wait_for_screen("Read Only")?;
+        // ecodex: the bundled empirica plugin declares a writable root
+        // (~/.empirica) that a read-only profile keeps, so the status line
+        // reads "Workspace" where upstream reads "Read Only". Either way the
+        // preset must be gone: the new thread is back on the configured profile.
+        let status = terminal.screen_contents();
+        ensure!(
+            (status.contains("Read Only") || status.contains("Workspace"))
+                && !status.contains("Approve for me"),
+            "{args:?}: {status}"
+        );
         drop(terminal);
         daemon.kill().await?;
     }
