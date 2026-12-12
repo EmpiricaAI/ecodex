@@ -8,12 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.175.0] - 2026-12-12
+
 ### Changed
 - **Folded upstream codex 0.175.0** into ecodex, with ecodex's additions carried onto upstream's new shapes.
 - **Empirica core 1.18.5 hooks** are bundled; run empirica 1.18.5 or later with them. Core 1.18 removed a set of deprecated command names and two skills; ecodex ran none of the commands.
 - **Seven more of Empirica's skills are bundled: `reporting-discipline`, `epistemic-gardening`, `pre-action-grounding`, `capability-review`, `graph-harvest`, `architecture-review` and `source-show`.** `scripts/setup-codex.py` now classifies every skill in Empirica's open plugin as synced, hand-maintained or skipped with a reason, rewrites the synced ones for Codex, and `--check-skills` (run in CI) fails when Empirica adds a skill nobody has classified. Five skills stay out because they depend on Claude Code's `/loop`, a Monitor listener or its transcripts, and three more ship scripts not yet run under codex; the reasons are in the table and in `docs/ecodex/api/skills.md`.
 - **The base prompt teaches what the Sentinel enforces.** It now says how to carry a goal into a transaction (list it in `goal_ids` at PREFLIGHT), that planned work should have a due date, and what discipline mode lets run outside a transaction and what still needs one. The gate already behaved this way; the model was not told.
-
 
 ## [0.174.1] - 2026-12-10
 
@@ -1249,7 +1250,8 @@ alpha-only above `0.137`, so ecodex ships a clean `0.146.0` on the pinned
 
 Pre-release development. Not yet versioned. The full pre-versioning history is in the git log and on the [build/v1-plugin branch](https://github.com/EmpiricaAI/ecodex/commits/build/v1-plugin).
 
-[Unreleased]: https://github.com/EmpiricaAI/ecodex/compare/v0.174.1...HEAD
+[Unreleased]: https://github.com/EmpiricaAI/ecodex/compare/v0.175.0...HEAD
+[0.175.0]: https://github.com/EmpiricaAI/ecodex/compare/v0.175.0...v0.175.0
 [0.174.1]: https://github.com/EmpiricaAI/ecodex/compare/v0.174.0...v0.174.1
 [0.174.0]: https://github.com/EmpiricaAI/ecodex/compare/v0.174.0...v0.174.0
 [0.172.0]: https://github.com/EmpiricaAI/ecodex/compare/v0.172.0...v0.172.0
