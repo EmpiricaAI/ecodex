@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Changed
+- **Empirica core 1.18.7 hooks** are bundled: a finished subagent's transcript is registered as a local source to triage instead of being logged as findings (`subagents.capture` in `.empirica/project.yaml`), and artifacts default to local visibility. Run empirica 1.18.7 or later with them.
+
 ## [0.175.0] - 2026-12-12
 
 ### Changed
