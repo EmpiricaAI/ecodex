@@ -13,7 +13,37 @@ pub(crate) fn assert_pending_steers_unadmitted(input: &ThreadInputState) {
     }
 }
 
+/// A test process that is killed or aborts never runs `TempDir`'s drop, and
+/// /tmp is often RAM-backed, so those homes pile up (267 dirs, 3.3 GB by
+/// 2026-12-12). Once per test process, remove ones left by earlier runs.
+/// Anything under a day old may belong to a run still going, so it stays.
+fn sweep_stale_test_homes() {
+    static SWEPT: std::sync::Once = std::sync::Once::new();
+    SWEPT.call_once(|| {
+        let max_age = std::time::Duration::from_secs(24 * 60 * 60);
+        let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let stale = entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("chatwidget-tests-")
+                && entry
+                    .metadata()
+                    .and_then(|metadata| metadata.modified())
+                    .ok()
+                    .and_then(|modified| modified.elapsed().ok())
+                    .is_some_and(|age| age > max_age);
+            if stale {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    });
+}
+
 pub(super) async fn test_config() -> (tempfile::TempDir, Config) {
+    sweep_stale_test_homes();
     // Start from the built-in defaults so tests do not inherit host/system config.
     let codex_home = tempfile::Builder::new()
         .prefix("chatwidget-tests-")
