@@ -24,6 +24,7 @@ Side effects:
 import glob
 import json
 import re
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -269,24 +270,6 @@ def extract_findings_from_transcript(transcript_path: str) -> dict:
         "unknowns": unknowns[:5],
         "dead_ends": dead_ends[:3],
     }
-
-
-def _open_transaction_id() -> str | None:
-    """The parent's open transaction id, so rolled-up artifacts are attributable to it. None when none is open."""
-    try:
-        from empirica.utils.session_resolver import InstanceResolver as R
-
-        suffix = R.instance_suffix()
-        project_path = R.project_path()
-        base = Path(project_path) / ".empirica" if project_path else Path.home() / ".empirica"
-        tx_path = base / f"active_transaction{suffix}.json"
-        if not tx_path.exists():
-            return None
-        with open(tx_path) as f:
-            tx_data = json.load(f)
-        return tx_data.get("transaction_id") if tx_data.get("status") == "open" else None
-    except Exception:
-        return None
 
 
 def rollup_to_parent(
@@ -552,10 +535,37 @@ def _cleanup_subagent_active_work(subagent_claude_session_id: str | None) -> Non
         from pathlib import Path as _P
 
         aw_file = _P.home() / ".empirica" / f"active_work_{subagent_claude_session_id}.json"
-        if aw_file.exists():
+        # Only a record SubagentStart wrote for a subagent: the session_id is the parent's, so the file may be the
+        # parent's own active work, which deleting cost it mid-session (goal 4fd56606).
+        if aw_file.exists() and json.loads(aw_file.read_text()).get("is_subagent"):
             aw_file.unlink()
     except Exception:
         pass
+
+
+def _register_transcript(transcript_path: str, agent_name: str) -> str | None:
+    """The transcript registered as a local noetic source of type subagent_transcript; its id, or None (capture off, or
+    it could not be registered). Never raises."""
+    try:
+        from empirica.core.source_prompt import _db_practice_root, subagent_capture
+        from empirica.data.session_database import SessionDatabase
+
+        db = SessionDatabase()  # the store source-add writes to, so the setting read is that practice's (1.18.6 sweep)
+        try:
+            root = _db_practice_root(db.conn)
+        finally:
+            db.close()
+        if root is None or subagent_capture(root) == "off":
+            return None
+        title = f"Subagent transcript: {agent_name or 'agent'} {datetime.now().strftime('%Y-%m-%d %H:%M')}"
+        r = subprocess.run(
+            ["empirica", "source-add", "--title", title, "--path", transcript_path, "--source-type",
+             "subagent_transcript", "--noetic", "--visibility", "local", "--output", "json"],
+            capture_output=True, text=True, timeout=8, cwd=str(root),
+        )  # fmt: skip
+        return (json.loads(r.stdout or "{}") or {}).get("source_id")
+    except Exception:
+        return None
 
 
 def main():
@@ -598,16 +608,12 @@ def main():
     extracted = extract_findings_from_transcript(transcript_path)
     total_extracted = sum(len(v) for v in extracted.values())
 
-    # Roll up to parent session
+    # The practitioner manages the graph (goal 3e1112c0, David 2026-12-11): subagent threads run in parallel, so this hook
+    # no longer writes their reports as findings (on 2026-12-10 it caught 4 sentence fragments of ~70 candidates, all left
+    # current after they were fixed). It registers the transcript as a local source for the parent to triage, unless the
+    # practice set `subagents: {capture: off}`. The extraction still runs, for the counts in the summary below.
     logged = {"findings": 0, "unknowns": 0, "dead_ends": 0}
-    if parent_session_id and total_extracted > 0:
-        logged = rollup_to_parent(
-            parent_session_id,
-            agent_name,
-            extracted,
-            subagent_data=subagent_data,
-            transaction_id=_open_transaction_id(),
-        )
+    registered = None  # registered after the session is closed and cleaned up, so a slow registration cannot cut those
 
     # Always close the child session in DB, regardless of extracted findings.
     # Subagent rows live in the dedicated subagent_sessions table (migration 034)
@@ -626,6 +632,8 @@ def main():
     # Without this, stale files accumulate; future subagents could resolve
     # to old child_session_ids if claude_session_ids ever recur.
     _cleanup_subagent_active_work(subagent_claude_session_id)
+    if transcript_path:
+        registered = _register_transcript(transcript_path, agent_name)
 
     # Mark session completed
     if subagent_data.get("_file_path"):
@@ -633,15 +641,13 @@ def main():
             subagent_data["_file_path"],
             {
                 "extracted": total_extracted,
+                "transcript_source": registered,
                 "logged": logged,
                 "transcript_path": transcript_path,
                 "subagent_tool_calls": subagent_tool_calls,
                 "delegated_to_parent": delegated_ok,
             },
         )
-
-    rejected_count = logged.get("rejected", 0)
-    accepted_count = logged.get("findings", 0) + logged.get("unknowns", 0) + logged.get("dead_ends", 0)
 
     # Check regulation: should more agents be spawned?
     regulation = {}
@@ -680,9 +686,12 @@ def main():
     result = {
         "continue": True,
         "message": f"SubagentStop: Agent '{agent_name}' completed. "
-        f"Extracted {total_extracted} artifacts, accepted {accepted_count}, "
-        f"rejected {rejected_count} via rollup gate. "
-        f"Parent: {parent_session_id[:8] if parent_session_id else 'none'}."
+        + (
+            f"Its transcript is source {registered[:8]}: triage what it reports, then source-update --review. "
+            if registered
+            else "Its transcript was not registered (capture off, or registration failed). "
+        )
+        + f"Parent: {parent_session_id[:8] if parent_session_id else 'none'}."
         f"{budget_msg}{delegation_msg}{regulation_directive}{review_msg}",
         "regulation": regulation,
         "delegated_work": {"subagent_tool_calls": subagent_tool_calls, "added_to_parent_transaction": delegated_ok},
