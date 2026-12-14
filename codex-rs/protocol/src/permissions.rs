@@ -955,39 +955,16 @@ impl FileSystemSandboxPolicy {
         exclude_slash_tmp: bool,
         writable_git: bool,
     ) -> Self {
-        let mut policy = Self::workspace_write_template(
-            writable_roots,
-            exclude_tmpdir_env_var,
-            exclude_slash_tmp,
-        );
         // Opt-in (`writable_git`, default false): make the project's `.git`
         // writable so trusted/autonomous practitioners can `git commit` while the
         // sandbox stays on. An explicit write rule suppresses the default `.git`
-        // read-only protection below (applied only `if_no_explicit_rule`).
-        // `.agents` and `.codex` remain protected.
-        if writable_git {
-            policy.entries.push(FileSystemSandboxEntry::new(
-                FileSystemPath::Special {
-                    value: FileSystemSpecialPath::project_roots(Some(String::from(".git"))),
-                },
-                FileSystemAccessMode::Write,
-            ));
-        }
-        append_default_read_only_project_root_subpath_if_no_explicit_rule(
-            &mut policy.entries,
-            ".git",
-        );
-        append_default_read_only_project_root_subpath_if_no_explicit_rule(
-            &mut policy.entries,
-            ".agents",
-        );
-        append_default_read_only_project_root_subpath_if_no_explicit_rule(
-            &mut policy.entries,
-            ".codex",
-        );
-        append_default_read_only_project_root_subpath_if_no_explicit_rule(
-            &mut policy.entries,
-            ".aws",
+        // read-only protection (applied only `if_no_explicit_rule`), so the template
+        // adds it before the protections. `.agents`, `.codex` and `.aws` stay protected.
+        let mut policy = Self::workspace_write_template_git(
+            writable_roots,
+            exclude_tmpdir_env_var,
+            exclude_slash_tmp,
+            writable_git,
         );
         // Upstream's per-root metadata protection: extra writable roots keep
         // their own `.git`/`.codex` read-only. `writable_git` above frees only
@@ -1011,6 +988,23 @@ impl FileSystemSandboxPolicy {
         writable_roots: &[AbsolutePathBuf],
         exclude_tmpdir_env_var: bool,
         exclude_slash_tmp: bool,
+    ) -> Self {
+        Self::workspace_write_template_git(
+            writable_roots,
+            exclude_tmpdir_env_var,
+            exclude_slash_tmp,
+            /*writable_git*/ false,
+        )
+    }
+
+    /// The template with ecodex's opt-in `writable_git`: the project's `.git`
+    /// is written before the default read-only metadata entries, which skip a
+    /// path that already has an explicit rule.
+    pub(crate) fn workspace_write_template_git(
+        writable_roots: &[AbsolutePathBuf],
+        exclude_tmpdir_env_var: bool,
+        exclude_slash_tmp: bool,
+        writable_git: bool,
     ) -> Self {
         let mut entries = vec![FileSystemSandboxEntry::new(
             FileSystemPath::Special {
@@ -1048,6 +1042,18 @@ impl FileSystemSandboxPolicy {
                 .map(|path| FileSystemSandboxEntry::new(path.into(), FileSystemAccessMode::Write)),
         );
 
+        if writable_git {
+            entries.push(FileSystemSandboxEntry::new(
+                FileSystemPath::Special {
+                    value: FileSystemSpecialPath::project_roots(Some(String::from(".git"))),
+                },
+                FileSystemAccessMode::Write,
+            ));
+        }
+        append_default_read_only_project_root_subpath_if_no_explicit_rule(&mut entries, ".git");
+        append_default_read_only_project_root_subpath_if_no_explicit_rule(&mut entries, ".agents");
+        append_default_read_only_project_root_subpath_if_no_explicit_rule(&mut entries, ".codex");
+        append_default_read_only_project_root_subpath_if_no_explicit_rule(&mut entries, ".aws");
         Self::restricted(entries)
     }
 

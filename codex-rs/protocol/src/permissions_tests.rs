@@ -2471,3 +2471,29 @@ fn writable_git_worktree_expansion_shapes_writable_roots_for_sandboxes() {
          re-granting it inside the read-only `worktrees` carveout"
     );
 }
+
+/// The portable legacy template (what app-server clients get when they send a
+/// `workspaceWrite` policy) must keep the project's metadata read-only, as
+/// upstream's does. ecodex once added these only in `workspace_write_git`, so a
+/// profile built from the bare template let `.git`, `.agents`, `.codex` and
+/// `.aws` be written.
+#[test]
+fn workspace_write_template_keeps_project_metadata_read_only() {
+    let template = FileSystemSandboxPolicy::workspace_write_template(
+        /*writable_roots*/ &[],
+        /*exclude_tmpdir_env_var*/ false,
+        /*exclude_slash_tmp*/ false,
+    );
+    for name in [".git", ".agents", ".codex", ".aws"] {
+        let protected = FileSystemPath::Special {
+            value: FileSystemSpecialPath::project_roots(Some(name.to_string())),
+        };
+        assert!(
+            template
+                .entries
+                .iter()
+                .any(|entry| entry.access == FileSystemAccessMode::Read && entry.path == protected),
+            "template lacks a read-only project-root entry for {name}"
+        );
+    }
+}
