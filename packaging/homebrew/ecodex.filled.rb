@@ -9,7 +9,7 @@
 class Ecodex < Formula
   desc "Empirica-native fork of OpenAI Codex — calibrated agentic coding CLI"
   homepage "https://github.com/EmpiricaAI/ecodex"
-  version "0.174.1"
+  version "0.175.0"
   license "Apache-2.0"
 
   # The plugin's hooks shell out to the empirica CLI.
@@ -18,22 +18,22 @@ class Ecodex < Formula
   on_macos do
     on_arm do
       url "https://github.com/EmpiricaAI/ecodex/releases/download/v#{version}/ecodex-aarch64-apple-darwin.tar.gz"
-      sha256 "30422e99424f1f758059167c24f4b093a40f68e67fda068b3ad16cdc93de2d1a"
+      sha256 "051068e4980014d2ba423c720e94c3b72d5d0972b2f7400f66af309f8431ae36"
     end
     on_intel do
       url "https://github.com/EmpiricaAI/ecodex/releases/download/v#{version}/ecodex-x86_64-apple-darwin.tar.gz"
-      sha256 "31ffee64a0d9487a35db92caa2b729d0f6dd8e6bbbd767311679e34b133cebdd"
+      sha256 "f1e2f3b385f616d7a4852ed3ddf3186a62c927448fce65f77cedf41f66068bd7"
     end
   end
 
   on_linux do
     on_arm do
       url "https://github.com/EmpiricaAI/ecodex/releases/download/v#{version}/ecodex-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "238969c9276f1335d0ad2573833b3458bf18d9d5bc5647c450770090e900bd93"
+      sha256 "913c2a88851b02480a4a8197c97594d03d8f75a22b1e24d1171abe14a87468af"
     end
     on_intel do
       url "https://github.com/EmpiricaAI/ecodex/releases/download/v#{version}/ecodex-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "dac1ccbf038a7fa2a578e48317d6c4e9ae8baf1544fcc08fd455907bdc5e2d8a"
+      sha256 "bfa20de5b1c8c1a53e23259ad4df67aff77d385f6d2a5fa8eb22a7ddb73a1e8c"
     end
   end
 
