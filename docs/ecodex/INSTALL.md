@@ -8,7 +8,11 @@ plugin.
 
 ## Prerequisites
 
-- **Linux or macOS.** Windows is not supported yet.
+- **Linux, macOS, or Windows 11 through WSL2.** Inside WSL2 you install the
+  Linux build as on any Linux machine. There is no native Windows build: the
+  release channels ship macOS and Linux binaries only, and the install script
+  stops on Windows with "use WSL". Whether a native build from source works is
+  not yet tested.
 - **The `empirica` CLI.** The plugin's hooks run under it, so the Sentinel needs
   it. The install script, Homebrew and the source build set it up for you (with
   `pipx` or `uv` when it is missing). With cargo or a bare tarball, install it
