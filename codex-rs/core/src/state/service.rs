@@ -22,6 +22,7 @@ use crate::tools::code_mode::CodeModeService;
 use crate::tools::handlers::ToolSearchHandlerCache;
 use crate::tools::network_approval::NetworkApprovalService;
 use crate::tools::sandboxing::ApprovalStore;
+use crate::turn_timing::CriticalPathBlockers;
 use crate::unified_exec::UnifiedExecProcessManager;
 use arc_swap::ArcSwap;
 use arc_swap::ArcSwapOption;
@@ -93,6 +94,7 @@ pub(crate) struct SessionServices {
     pub(crate) local_agent_runtime: LocalAgentRuntime,
     pub(crate) budget_policy: crate::rollout_budget::ThreadBudgetPolicy,
     pub(crate) network_proxy: ArcSwapOption<StartedNetworkProxy>,
+    pub(crate) network_proxy_hosting: crate::NetworkProxyHosting,
     pub(crate) network_proxy_audit_metadata: NetworkProxyAuditMetadata,
     pub(crate) managed_network_requirements_configured: bool,
     pub(crate) network_approval: Arc<NetworkApprovalService>,
@@ -113,6 +115,7 @@ pub(crate) struct SessionServices {
     /// through `Services::swap_model_client`.
     pub(crate) model_client: ArcSwap<ModelClient>,
     pub(crate) executed_tool_calls: ExecutedToolCalls,
+    pub(crate) critical_path_blockers: CriticalPathBlockers,
     pub(crate) code_mode_service: CodeModeService,
     /// ecodex addition: per-session registry of armed Monitor watchers
     /// (background subprocess + regex pattern that injects wake events

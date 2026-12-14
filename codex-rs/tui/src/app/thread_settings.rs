@@ -63,7 +63,7 @@ impl App {
         let settings_updated = self.send_thread_settings_update(app_server, params).await;
         if settings_updated
             && let (Some(thread_id), Some(selection)) =
-                (self.active_thread_id, pending_cyber_profile)
+                (self.active_thread_id(), pending_cyber_profile)
         {
             self.threads
                 .pending_server_profiles
@@ -79,7 +79,7 @@ impl App {
         &self,
         model: String,
     ) -> Option<ThreadSettingsUpdateParams> {
-        let thread_id = self.active_thread_id?;
+        let thread_id = self.active_thread_id()?;
         // ecodex: resolve the provider the selected model routes to so core
         // hot-swaps the ModelClient (T78 path). Without this the picker changes
         // only the model name and gpt-5.x 404s against the active custom provider.
@@ -137,7 +137,7 @@ impl App {
         &self,
         effort: Option<codex_protocol::openai_models::ReasoningEffort>,
     ) -> Option<ThreadSettingsUpdateParams> {
-        let thread_id = self.active_thread_id?;
+        let thread_id = self.active_thread_id()?;
         Some(ThreadSettingsUpdateParams {
             thread_id: thread_id.to_string(),
             effort,
@@ -150,7 +150,7 @@ impl App {
         &mut self,
         app_server: &mut AppServerSession,
     ) {
-        let Some(thread_id) = self.active_thread_id else {
+        let Some(thread_id) = self.active_thread_id() else {
             return;
         };
         let params = ThreadSettingsUpdateParams {

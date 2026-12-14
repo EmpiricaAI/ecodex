@@ -275,9 +275,9 @@ async fn prompt_tools_are_consistent_across_requests(
         // ecodex addition: the `monitor` tool sits between the shell/plan tools
         // and the rest of the standard set.
         "monitor",
-        "request_user_input",
         "apply_patch",
         "view_image",
+        "list_agent_models",
         "tool_search",
         "web_search",
     ]);
@@ -872,7 +872,7 @@ async fn per_turn_overrides_keep_cached_prefix_and_key_constant() -> anyhow::Res
         "role": "developer",
         "content": [{
             "type": "input_text",
-            "text": "<tools>\nRemoved deferred tool namespaces:\n- multi_agent_v1: Tools for spawning and managing sub-agents.\nNo deferred tool namespaces remain.\n</tools>"
+            "text": "<tools>\nRemoved deferred tool namespaces:\n- message_user: Ask the user questions.\n- multi_agent_v1: Tools for spawning and managing sub-agents.\nNo deferred tool namespaces remain.\n</tools>"
         }]
     }));
     expected_body2.push(expected_user_message_2);
@@ -1191,7 +1191,7 @@ async fn send_user_turn_with_changes_sends_environment_context() -> anyhow::Resu
             "role": "developer",
             "content": [{
                 "type": "input_text",
-                "text": "<tools>\nRemoved deferred tool namespaces:\n- multi_agent_v1: Tools for spawning and managing sub-agents.\nNo deferred tool namespaces remain.\n</tools>"
+                "text": "<tools>\nRemoved deferred tool namespaces:\n- message_user: Ask the user questions.\n- multi_agent_v1: Tools for spawning and managing sub-agents.\nNo deferred tool namespaces remain.\n</tools>"
             }]
         }),
         expected_user_message_2,

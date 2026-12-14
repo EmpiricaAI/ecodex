@@ -763,6 +763,7 @@ async fn amazon_bedrock_provider_creates_static_models_manager() {
     assert_eq!(uncached_catalog, catalog);
     for slug in [
         "openai.gpt-6.1-sol",
+        "openai.gpt-6.3-astra",
         "openai.gpt-6.2-astra",
         "openai.gpt-6.2-sol",
         "openai.gpt-6.1-terra",
@@ -796,6 +797,7 @@ async fn amazon_bedrock_provider_creates_static_models_manager() {
     assert_eq!(
         models,
         vec![
+            ("openai.gpt-6.3-astra", "GPT-6.3 Astra"),
             ("openai.gpt-6.2-sol", "GPT-6.2 Sol"),
             ("openai.gpt-6.2-astra", "GPT-6.2 Astra"),
             ("openai.gpt-6.1-terra", "GPT-6.1 Terra"),
@@ -822,6 +824,7 @@ async fn amazon_bedrock_provider_creates_static_models_manager() {
             .map(|preset| preset.model.as_str())
             .collect::<Vec<_>>(),
         vec![
+            "openai.gpt-6.3-astra",
             "openai.gpt-6.2-sol",
             "openai.gpt-6.2-astra",
             "openai.gpt-6.1-terra",
@@ -841,7 +844,7 @@ async fn amazon_bedrock_provider_creates_static_models_manager() {
         .find(|preset| preset.is_default)
         .expect("Bedrock catalog should have a default model");
 
-    assert_eq!(default_model.model, "openai.gpt-6.2-sol");
+    assert_eq!(default_model.model, "openai.gpt-6.3-astra");
 }
 
 #[tokio::test]

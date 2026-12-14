@@ -1292,8 +1292,21 @@ impl ModelClient {
         );
         let request_ids = self.state.context_ids.request_ids(self.state.thread_id);
         let mut prefix = Vec::new();
-        let tools = if model_info.use_responses_lite {
-            if !provider_tools.is_empty() {
+        let replay_tool = responses_metadata.guardian_replay_tool.as_deref();
+        if replay_tool.is_some() && !is_openai {
+            return Err(CodexErr::InvalidRequest(
+                "Encrypted MCP review requires OpenAI Responses".to_owned(),
+            ));
+        }
+        let tools = if model_info.use_responses_lite || replay_tool.is_some() {
+            // Responses uses deferred top-level tools to decrypt historical calls.
+            // Putting those tools in additional_tools would activate them. An
+            // additional_tools item also permits deferral without tool_search.
+            let needs_activation = replay_tool.is_some()
+                && !input
+                    .iter()
+                    .any(|item| matches!(item, ResponseItem::AdditionalTools { .. }));
+            if !provider_tools.is_empty() || needs_activation {
                 let tools = create_tools_json_for_responses_lite(provider_tools.iter())?;
                 prefix.push(ResponseItem::AdditionalTools {
                     id: Some(request_ids.id_by_content("at", &serde_json::to_vec(&tools)?)),
@@ -1301,7 +1314,9 @@ impl ModelClient {
                     tools: Arc::from(tools),
                 });
             }
-            None
+            replay_tool
+                .map(|declaration| guardian_replay_tools(declaration, input.iter()))
+                .transpose()?
         } else {
             Some(create_tools_raw_json_for_responses_api(&provider_tools)?.into())
         };
@@ -1813,6 +1828,12 @@ impl Drop for ModelClientSession {
 }
 
 impl ModelClientSession {
+    /// Keep the connection and routing state while forcing the next request to send full input.
+    pub(crate) fn discard_websocket_continuation(&mut self, reason: &'static str) {
+        self.websocket_session.last_response_rx = None;
+        self.websocket_session.continuation_reset_reason = Some(reason);
+    }
+
     pub(crate) fn inference_tools_changed(&self, tools: &Arc<[ToolSpec]>) -> bool {
         let previous = self
             .client
@@ -2352,6 +2373,7 @@ impl ResponsesHttpExecutor<'_> {
                 Ok(stream) => {
                     return Ok(OpenedModelResponse {
                         stream,
+                        wait_for_output: false,
                         telemetry: request_session_telemetry,
                         trace: inference_trace_attempt,
                         client: Arc::clone(&self.client.state),
@@ -2587,6 +2609,11 @@ impl ModelClientSession {
             }
             let (continuation, mode, reason, previous_item_type, current_item_type) =
                 match self.prepare_websocket_request(&request) {
+                    // Responses validates deferred tools against the current frame.
+                    // A delta can omit the additional_tools item that permits replay.
+                    Ok(_) if responses_metadata.guardian_replay_tool.is_some() => {
+                        (None, "full", "guardian_replay", "none", "none")
+                    }
                     Ok(continuation) => (
                         Some(continuation),
                         "incremental",
@@ -2791,6 +2818,7 @@ impl ModelClientSession {
             let (last_response_tx, last_response_rx) = oneshot::channel();
             let stream = OpenedModelResponse {
                 stream: stream_result,
+                wait_for_output: false,
                 telemetry: request_session_telemetry,
                 trace: inference_trace_attempt,
                 client: Arc::clone(&self.client.state),
@@ -2890,9 +2918,7 @@ impl ModelClientSession {
                 if !reuse_response {
                     // Keep the socket and its normalized images. Drop the continuation
                     // before waiting so cancellation cannot expose the warm-up ID.
-                    self.websocket_session.last_response_rx = None;
-                    self.websocket_session.continuation_reset_reason =
-                        Some("restored_history_warmup");
+                    self.discard_websocket_continuation("restored_history_warmup");
                 }
                 let mut stream = (*opened).into_raw_stream()?;
                 // Wait for the v2 warmup request to complete before sending the first turn request.
@@ -3028,6 +3054,26 @@ fn stamp_ws_stream_request_start_ms(request: &mut ResponsesWsRequest<'_>) {
         );
 }
 
+pub(crate) fn guardian_replay_tools<'a>(
+    declaration: &codex_tools::ResponsesApiNamespace,
+    input: impl Iterator<Item = &'a ResponseItem> + Clone,
+) -> serde_json::Result<codex_api::ResponsesApiTools> {
+    let mut namespace = declaration.clone();
+    namespace.tools.retain(|entry| {
+        let codex_tools::ResponsesApiNamespaceTool::Function(tool) = entry else {
+            return false;
+        };
+        input.clone().any(|item| {
+            matches!(item,
+                ResponseItem::FunctionCall { namespace: Some(ns), name, .. }
+                    if ns == &namespace.name && name == &tool.name
+            )
+        })
+    });
+    let deferred = codex_tools::deferred_namespace(namespace);
+    create_tools_raw_json_for_responses_api(&[ToolSpec::Namespace(deferred)]).map(Into::into)
+}
+
 fn is_guardian_reviewer(responses_headers: &ApiHeaderMap) -> bool {
     responses_headers
         .get("x-codex-guardian")
@@ -3118,6 +3164,8 @@ const STREAM_DROPPED_REASON: &str = "response stream dropped before provider ter
 /// a synchronous post-hook must finish before Core can use the response.
 pub(crate) struct OpenedModelResponse {
     stream: codex_api::ResponseStream,
+    /// Defer provisional events until this attempt has output to publish.
+    pub(crate) wait_for_output: bool,
     telemetry: SessionTelemetry,
     trace: InferenceTraceAttempt,
     client: Arc<ModelClientState>,
@@ -3139,7 +3187,7 @@ impl OpenedModelResponse {
         sampling_turn: Option<Arc<TurnContext>>,
         settlement: Option<(Arc<crate::session::session::Session>, Arc<TurnContext>)>,
     ) -> Result<SamplingStream> {
-        let delivery = ResponseDelivery::new(attempt, settlement);
+        let delivery = ResponseDelivery::new(attempt, settlement, self.wait_for_output);
         let routing_affinity = self.stream.routing_affinity.take();
         let request_id = self.stream.upstream_request_id.take();
         let interrupt = self.stream.interrupt.take();
