@@ -143,16 +143,19 @@ jobs:
           'not (test(=chatwidget::tests::bedrock_catalog_tests::bedrock_astra_model_and_reasoning_pickers)
           | test(=app::sidebar_subagents::status::tests::opens_agent_transcript_beside_parent_and_returns_to_chooser)
           | test(=app::tests::navigation_reconnect::reconnect_daemon_command_center_after_socket_replacement_without_a_conversation)
-          | test(startup_color_reply_idle_escape_preserves))'
+          | test(startup_color_reply)
+          | test(=app::dots::tests::reconnect_retains_the_publication_identity_of_a_replaced_image))'
 
-      # Upstream's two idle-Escape tests budget 1.2 s from the startup query to
-      # the search prompt and retry three times. Alongside the whole suite on a
-      # shared runner ecodex's startup took 1.2 to 2.0 s, so both failed on
-      # three attempts in two runs; alone they pass in 1.7 s. They keep their
+      # Upstream's six startup_color_reply tests budget 1.2 s from the startup
+      # query to the search prompt and retry three times. Alongside the whole
+      # suite on a shared runner ecodex's startup took 1.2 to 2.0 s, so they
+      # failed on three attempts in several runs; alone they pass in 1.7 s. The
+      # same goes for the dots reconnect test ("Could not connect to Dot
+      # messaging" under load; the 55 dots tests pass alone). They keep their
       # coverage here, run by themselves.
       - name: codex-tui startup-timing tests (alone)
         if: ${{ !cancelled() }}
-        run: cargo nextest run -p codex-tui --no-fail-fast --test-threads 1 -E 'test(startup_color_reply_idle_escape_preserves)'
+        run: cargo nextest run -p codex-tui --no-fail-fast --test-threads 1 -E 'test(startup_color_reply) | test(=app::dots::tests::reconnect_retains_the_publication_identity_of_a_replaced_image)'
 
       - name: Disk after the suites
         if: ${{ always() }}
