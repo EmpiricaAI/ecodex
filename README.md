@@ -30,19 +30,17 @@ Beta. **`main` tracks a stable upstream codex tag**, the one recorded in `codex-
 
 `main` is the canonical branch and carries all active work. Upstream `openai/codex` is tracked through the `upstream` remote; stable upstream tags are merged in periodically. The CLI is daily-driven by the ecodex team.
 
-## What's New in 0.175.0
+## What's New in 0.177.4
 
-- Folded upstream codex 0.175.0
-- Empirica core 1.18.5 hooks
-- Seven more of Empirica's skills are bundled: `reporting-discipline`, `epistemic-gardening`, `pre-action-grounding`, `capability-review`, `graph-harvest`, `architecture-review` and `source-show`
-- The base prompt teaches what the Sentinel enforces
+- Folded upstream codex 0.177.4
+- Empirica core 1.18.9 hooks
 
 The detail is in the [CHANGELOG](CHANGELOG.md).
 
 **Earlier releases**
 
+- **0.175.0** — Folded upstream codex 0.175.0
 - **0.174.1** — Dependency fixes for advisories published since 0.174.0
-- **0.174.0** — Folded upstream codex 0.174.0
 
 ## What's Coming
 

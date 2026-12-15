@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.177.4] - 2026-12-15
+
 ### Changed
 - **Folded upstream codex 0.177.4** into ecodex, with ecodex's additions carried onto upstream's new shapes.
 - **Empirica core 1.18.9 hooks** are bundled: a finished subagent's transcript is registered as a local source to triage instead of being logged as findings (`subagents.capture` in `.empirica/project.yaml`), and artifacts default to local visibility. Run empirica 1.18.9 or later with them.
@@ -1254,7 +1256,8 @@ alpha-only above `0.137`, so ecodex ships a clean `0.146.0` on the pinned
 
 Pre-release development. Not yet versioned. The full pre-versioning history is in the git log and on the [build/v1-plugin branch](https://github.com/EmpiricaAI/ecodex/commits/build/v1-plugin).
 
-[Unreleased]: https://github.com/EmpiricaAI/ecodex/compare/v0.175.0...HEAD
+[Unreleased]: https://github.com/EmpiricaAI/ecodex/compare/v0.177.4...HEAD
+[0.177.4]: https://github.com/EmpiricaAI/ecodex/compare/v0.177.4...v0.177.4
 [0.175.0]: https://github.com/EmpiricaAI/ecodex/compare/v0.175.0...v0.175.0
 [0.174.1]: https://github.com/EmpiricaAI/ecodex/compare/v0.174.0...v0.174.1
 [0.174.0]: https://github.com/EmpiricaAI/ecodex/compare/v0.174.0...v0.174.0
