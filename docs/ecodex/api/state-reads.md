@@ -18,7 +18,7 @@ two streams breaks a JSON parser.
 | session id | one Empirica session, a UUID | `sessions-show`, `assess-state` |
 | thread id | codex's own conversation id | the app-server protocol |
 
-How a thread id relates to an Empirica session id is not measured yet; do not assume they are equal.
+A thread id and an Empirica session id are different ids; see the mapping below.
 
 ## Reads
 
@@ -77,6 +77,25 @@ does not control.
 What follows for a client: test `ok` and the exit code on every read; do not use `has_session` from `assess-state`
 until core's fix ships, and confirm a session with `sessions-show` instead; set `EMPIRICA_SESSION_DB`.
 
+## Mapping a codex thread to an Empirica session (measured once)
+
+Measured on 2026-12-15 with one `ecodex exec` run in an isolated home and project. The thread id is the one `exec`
+prints as `session id:`; it is also the suffix of the rollout file `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl`.
+
+| Where | What it holds |
+|---|---|
+| `~/.empirica/active_session_<thread id>` | `{"session_id": <Empirica session id>, "project_path": ..., "ai_id": ...}` |
+| `~/.empirica/instance_projects/<thread id>.json` | `project_path`, `tty_key` and related fields |
+| `<project_path>/.empirica/sessions/sessions.db` | the session row: `session_id`, `ai_id`, `start_time` |
+
+So a client that knows a thread id reads `active_session_<thread id>`, takes `session_id` and `project_path`, and then
+reads with `EMPIRICA_SESSION_DB=<project_path>/.empirica/sessions/sessions.db`. The session's `ai_id` is the
+project's `ai_id`; in the run it was the directory name because the project had no `ai_id` of its own.
+
+Two cautions. These files are core's internal state: whether outside readers may rely on their layout has been asked
+of core and is not answered yet, so treat this as measured, not promised. And one `exec` run is all that was
+measured: an interactive session, a resume and a fork may differ.
+
 ## Events the app-server already sends
 
 The app-server protocol defines `hook/started` and `hook/completed` notifications; what a Sentinel or plugin hook
@@ -90,7 +109,7 @@ Pin a release tag: upstream marks parts of the protocol experimental and changes
 - The Sentinel's per-call decisions (allow, deny, nudge) as a stream or a log a client can read. `sentinel mode`
   gives the mode only.
 - What each read returns during a restart, or when `empirica` is missing or Cortex is unreachable. (A wrong or missing session id is measured above.)
-- The mapping from a codex thread id to an Empirica session id.
+- The thread-to-session mapping for an interactive session, a resume or a fork (only `ecodex exec` was run).
 - `project-bootstrap` and `bootstrap-context` output shapes.
 
 These are goal `de412af6`; each gets a measured row here when it is run.
