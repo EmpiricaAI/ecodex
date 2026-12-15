@@ -35,18 +35,20 @@ How a thread id relates to an Empirica session id is not measured yet; do not as
 ## Things that bite
 
 - **Lists are capped.** `goals-list` returned 20 of 48 with `truncated: true` and a `truncation_notice`. A client that
-  ignores `truncated` shows 40% of the backlog as if it were all of it. Pass `--uncapped` or `--limit`, and test
+  ignores `truncated` shows 20 of the 48 as if they were all. Pass `--uncapped` or `--limit`, and test
   `truncated` and `total_matching` on every list read.
 - **Timestamps have two shapes.** `assess-state` and `sessions-show` give ISO-8601 strings; `epistemics-list`
   trajectories give epoch seconds as a float. Normalise on read.
-- **The latest phase is the last trajectory.** There is no single "current phase" command: take the final entry of
-  `epistemics-list` `trajectories` and its `phase`. A session with no open transaction ends on POSTFLIGHT.
-- **`sessions-show` leaves `project_id` null** for this practice; use `practice-context` for the project.
+- **The latest phase is the last trajectory.** No single "current phase" command was found: take the final entry of
+  `epistemics-list` `trajectories` and its `phase`. The sample here held PREFLIGHT and POSTFLIGHT entries and ended on
+  an open PREFLIGHT; CHECK entries were not in the sample, and whether a closed session reliably ends on POSTFLIGHT is
+  not measured.
+- **`sessions-show` has no `project_id` field** in its `session` object; use `practice-context` for the project.
 
 ## Events the app-server already sends
 
-The app-server sends `hook/started` and `hook/completed` for every hook run, so a client sees the Sentinel and the
-plugin hooks working without polling. ecodex adds two hook event kinds to upstream's set, `taskCompleted` and
+The app-server protocol defines `hook/started` and `hook/completed` notifications; what a Sentinel or plugin hook
+run puts in them is not measured yet. ecodex adds two hook event kinds to upstream's set, `taskCompleted` and
 `postToolUseFailure`, and a `modelProvider` field on the thread-settings update. The schema for each release is in
 `codex-rs/app-server-protocol/schema` (stable and experimental exports, plus TypeScript); the nightly runs its tests.
 Pin a release tag: upstream marks parts of the protocol experimental and changes it when ecodex folds a new version.
