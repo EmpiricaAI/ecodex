@@ -45,6 +45,20 @@ How a thread id relates to an Empirica session id is not measured yet; do not as
   not measured.
 - **`sessions-show` has no `project_id` field** in its `session` object; use `practice-context` for the project.
 
+## When a read is given a wrong id or the wrong place (measured)
+
+Each row was run on 2026-12-15 with `--output json`.
+
+| Case | Result |
+|---|---|
+| `sessions-show` or `epistemics-list` with a session id that has no row | exit 1; stdout `{"ok": false, "error": "... not found"}`; `sessions-show` also writes a warning to stderr |
+| `assess-state` with a session id that has no row | **exit 0, `ok: true`, `has_session: true`**, empty `vectors`, `has_checkpoint: false`. It does not say the session is missing. Reported to core as a defect |
+| `goals-list` or `sentinel mode` run from `/tmp`, outside any practice directory | exit 0 and answered for this practice, so the practice is not taken from the working directory; what it is taken from was not traced |
+
+What follows for a client: test `ok` and the exit code on every read; treat `has_session` from `assess-state` as
+unreliable and confirm the session with `sessions-show` first; with more than one practice on the machine, pass
+`--ai-id` or `--project-id` and check which practice answered, not the working directory.
+
 ## Events the app-server already sends
 
 The app-server protocol defines `hook/started` and `hook/completed` notifications; what a Sentinel or plugin hook
@@ -57,7 +71,7 @@ Pin a release tag: upstream marks parts of the protocol experimental and changes
 
 - The Sentinel's per-call decisions (allow, deny, nudge) as a stream or a log a client can read. `sentinel mode`
   gives the mode only.
-- What each read returns during a restart, with no session, or when `empirica` is missing or Cortex is unreachable.
+- What each read returns during a restart, or when `empirica` is missing or Cortex is unreachable. (A wrong or missing session id is measured above.)
 - The mapping from a codex thread id to an Empirica session id.
 - `project-bootstrap` and `bootstrap-context` output shapes.
 
