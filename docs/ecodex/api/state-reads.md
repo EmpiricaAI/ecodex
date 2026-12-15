@@ -45,19 +45,37 @@ How a thread id relates to an Empirica session id is not measured yet; do not as
   not measured.
 - **`sessions-show` has no `project_id` field** in its `session` object; use `practice-context` for the project.
 
-## When a read is given a wrong id or the wrong place (measured)
+## Choosing the practice (measured)
 
-Each row was run on 2026-12-15 with `--output json`.
+A read answers for one practice, and the practice is not taken from the working directory. When a read cannot find
+one, its error lists what it tried, in this order: the `EMPIRICA_SESSION_DB` variable, the instance context's
+project, the git root of the working directory, the workspace registry, then `<git root>/.empirica/sessions/sessions.db`.
+Core confirmed the instance-context rule is by design.
+
+Run on 2026-12-15 from `/tmp`, detached (`setsid`, no terminal, stdin null):
+
+| Environment | `goals-list` |
+|---|---|
+| normal | answered for this practice (48 goals) |
+| `EMPIRICA_INSTANCE_ID` unset | the same |
+| every variable cleared except `HOME` and `PATH` | the same: something other than the working directory and that variable still pointed at this practice; what was not traced |
+| a fresh empty `HOME`, nothing set | exit 1, `ok: false`, an error listing the five places it tried |
+| fresh empty `HOME`, **`EMPIRICA_SESSION_DB=<practice>/.empirica/sessions/sessions.db`** | answered for this practice: `--uncapped` gave all 48, `sessions-show` found its sessions |
+
+So a client that must read one named practice sets `EMPIRICA_SESSION_DB` to that practice's database file. That is the
+only way measured to get the same answer whatever the environment. Without it the answer depends on state the client
+does not control.
+
+## When a read is given a wrong id or no practice (measured)
 
 | Case | Result |
 |---|---|
 | `sessions-show` or `epistemics-list` with a session id that has no row | exit 1; stdout `{"ok": false, "error": "... not found"}`; `sessions-show` also writes a warning to stderr |
-| `assess-state` with a session id that has no row | **exit 0, `ok: true`, `has_session: true`**, empty `vectors`, `has_checkpoint: false`. It does not say the session is missing. Reported to core as a defect |
-| `goals-list` or `sentinel mode` run from `/tmp`, outside any practice directory | exit 0 and answered for this practice, so the practice is not taken from the working directory; what it is taken from was not traced |
+| any read when no practice can be found | exit 1; stdout `{"ok": false, "error": "...Cannot determine sessions.db path. Tried: ..."}` |
+| `assess-state` with a session id that has no row | **exit 0, `ok: true`, `has_session: true`**, empty `vectors`, `has_checkpoint: false`; the same with a real database and with no database at all. Core confirmed it as a defect and has goaled the fix |
 
-What follows for a client: test `ok` and the exit code on every read; treat `has_session` from `assess-state` as
-unreliable and confirm the session with `sessions-show` first; with more than one practice on the machine, pass
-`--ai-id` or `--project-id` and check which practice answered, not the working directory.
+What follows for a client: test `ok` and the exit code on every read; do not use `has_session` from `assess-state`
+until core's fix ships, and confirm a session with `sessions-show` instead; set `EMPIRICA_SESSION_DB`.
 
 ## Events the app-server already sends
 
