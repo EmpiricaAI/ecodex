@@ -157,6 +157,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo nextest run -p codex-tui --no-fail-fast --test-threads 1 -E 'test(startup_color_reply) | test(=app::dots::tests::reconnect_retains_the_publication_identity_of_a_replaced_image)'
 
+      # ecodex adds fields to the app-server protocol, and ecodex-lab's GUI builds on
+      # it. The schema fixtures fell behind until this step existed (they failed on
+      # released 0.175.0 unseen), so the whole protocol crate runs here.
+      - name: app-server protocol and schema fixtures
+        if: ${{ !cancelled() }}
+        run: cargo nextest run -p codex-app-server-protocol --no-fail-fast
+
       - name: Disk after the suites
         if: ${{ always() }}
         working-directory: .

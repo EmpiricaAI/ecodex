@@ -2185,6 +2185,8 @@ class HookEventName(Enum):
     subagent_stop = "subagentStop"
     stop = "stop"
     interrupt = "interrupt"
+    task_completed = "taskCompleted"
+    post_tool_use_failure = "postToolUseFailure"
 
 
 class HookExecutionMode(Enum):
@@ -14352,6 +14354,13 @@ class TurnStartParams(BaseModel):
     input: list[UserInput]
     model: Annotated[
         str | None, Field(description="Override the model for this turn and subsequent turns.")
+    ] = None
+    model_provider: Annotated[
+        str | None,
+        Field(
+            alias="modelProvider",
+            description="ecodex extension (T78): override the `model_provider` ID for this turn and subsequent turns. When set, the session re-resolves the provider from `config.model_providers[<id>]` and hot-swaps the session-shared ModelClient. Pair with `model` for atomic provider+model swaps from the picker when a curated entry routes to a different provider than the current session's. Omit to keep the existing provider.",
+        ),
     ] = None
     output_schema: Annotated[
         Any | None,
