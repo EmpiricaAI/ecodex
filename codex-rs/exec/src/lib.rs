@@ -835,6 +835,10 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
     if let Some(context) = traceparent_context_from_env() {
         set_parent_from_context(&exec_span, context);
     }
+    // ecodex: say which config.toml keys this version ignores, with the nearest valid name.
+    config.startup_warnings.extend(
+        codex_config::ecodex_unknown_keys::unknown_config_key_warnings_in(config.codex_home.as_path()),
+    );
     let config_warnings: Vec<ConfigWarningNotification> = config
         .startup_warnings
         .iter()

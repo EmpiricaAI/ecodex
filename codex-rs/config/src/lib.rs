@@ -50,6 +50,7 @@ mod shell_environment_policy;
 mod skills_config;
 mod state;
 mod strict_config;
+pub mod ecodex_unknown_keys;
 pub mod test_support;
 mod thread_config;
 mod tui_effects;
