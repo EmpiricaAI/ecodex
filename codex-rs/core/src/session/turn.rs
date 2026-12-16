@@ -2597,6 +2597,13 @@ pub(super) async fn built_tools(
         tool_suggest_candidates.as_ref(),
         dynamic_tools,
     )?;
+    // ecodex: a tool dropped for a taken name is reported once, never silent.
+    crate::tools::ecodex_collision_warning::warn_about_new_collisions(
+        sess,
+        turn_context,
+        router.collisions(),
+    )
+    .await;
     if let Some(candidates) = tool_suggest_candidates
         && candidates.presentation == ToolSuggestPresentation::RecommendationContext
     {

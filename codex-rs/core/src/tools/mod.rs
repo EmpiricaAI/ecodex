@@ -1,4 +1,5 @@
 mod approvals;
+pub(crate) mod ecodex_collision_warning;
 pub(crate) mod call_trace;
 pub(crate) mod code_mode;
 pub(crate) mod context;

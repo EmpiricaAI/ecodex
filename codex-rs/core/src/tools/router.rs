@@ -175,6 +175,11 @@ impl ToolRouter {
         self.exec_definitions.clone()
     }
 
+    /// ecodex: the names a later registration was dropped for (see `ecodex_collision_warning`).
+    pub(crate) fn collisions(&self) -> &[ToolName] {
+        self.registry.collisions()
+    }
+
     pub(crate) fn tool_mode(&self) -> ToolMode {
         self.tool_mode
     }

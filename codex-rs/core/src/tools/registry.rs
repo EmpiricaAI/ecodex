@@ -460,6 +460,8 @@ pub struct ToolRegistry {
     tools: IndexMap<ToolName, RegisteredTool>,
     functions_namespace_function_prefixes: FunctionsNamespaceFunctionPrefixes,
     first_collision: Option<ToolName>,
+    // ecodex: every dropped duplicate, so each can be reported (upstream keeps only the first).
+    collisions: Vec<ToolName>,
     pub(crate) tool_policy: Arc<ToolPolicy>,
 }
 
@@ -643,6 +645,7 @@ impl ToolRegistry {
                     tool_name = %entry.key(),
                     "skipping duplicate external tool that is already registered"
                 );
+                self.collisions.push(entry.key().clone());
                 self.first_collision
                     .get_or_insert_with(|| entry.key().clone());
                 false
@@ -651,7 +654,13 @@ impl ToolRegistry {
     }
 
     pub(crate) fn record_collision(&mut self, tool_name: ToolName) {
+        self.collisions.push(tool_name.clone());
         self.first_collision.get_or_insert(tool_name);
+    }
+
+    /// Every name a later registration was dropped for, in order, once per drop.
+    pub(crate) fn collisions(&self) -> &[ToolName] {
+        &self.collisions
     }
 
     pub(crate) fn first_collision(&self) -> Option<&ToolName> {
