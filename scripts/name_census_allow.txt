@@ -1,0 +1,5 @@
+# Names the census would flag that are deliberate. One `kind:name` per line, and a reason after #
+# (a line without a reason is an error): an allowlist that cannot say why is a way to silence it.
+skill:/preflight  # models-manager/prompt-empirica.md quotes it as what NOT to tell the user (a slash command of another chat surface)
+skill:/check  # same sentence: named as a user-facing shortcut ecodex does not have
+skill:/healthz  # the translator's HTTP health path, not a skill (diagnose and onboard skills)

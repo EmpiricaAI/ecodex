@@ -266,7 +266,7 @@ pattern across the practice boundary**. If a peer can pick it up and act on it, 
 lesson — `lesson-create` with `sharing_policy` `org` or `public` in the payload (`visibility` shared/public is accepted as an alias).
 
 1. Register the discipline: `empirica source-add --title "Epistemic gardening pass" --visibility shared --noetic`
-2. FYI the mesh when you finish a pass — `/cortex-mailbox-send`, Flavor 1, canonical 3-form target.
+2. FYI the mesh when you finish a pass — `cortex_collab`, canonical 3-form target.
 3. For a coordinated fleet sweep with named owners, send ONE multi-target `cortex_propose`; each owner acks its own
    target with `empirica mailbox reply`, and the row closes when all have (`pending_targets` shows who still owes).
 4. **Never garden a peer's graph.** Only the practitioner inhabiting a practice knows whether

@@ -113,6 +113,8 @@ SKILL_TOOL_RENAMES = (
     ("AskUserQuestion", "request_user_input"),
     # source-show's harness table names Claude Code only; ecodex is a harness too.
     ("The `empirica` CLI (Claude Code with the core plugin)", "The `empirica` CLI (ecodex, or Claude Code with the core plugin)"),
+    # core's epistemic-gardening sends the mesh FYI through a skill ecodex does not bundle.
+    ("`/cortex-mailbox-send`, Flavor 1, canonical 3-form target", "`cortex_collab`, canonical 3-form target"),
 )
 
 

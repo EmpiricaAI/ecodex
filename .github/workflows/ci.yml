@@ -174,7 +174,13 @@ jobs:
           "$RUNNER_TEMP/vendored-hooks-venv/bin/python" -m pytest \
             scripts/test_check_upstream_sync_tag.py scripts/test_check_empirica_core_pin.py \
             scripts/test_readme_sections.py scripts/test_broccoli_evidence.py \
-            scripts/test_scoped_cargo_audit.py scripts/test_setup_codex.py -q
+            scripts/test_scoped_cargo_audit.py scripts/test_setup_codex.py \
+            scripts/test_name_census.py -q
+          # Every name the model is given (verbs, flags, env vars, feature and tui keys, skills)
+          # must exist in a registry. The control feeds a bad name of each kind through the real
+          # registries first, so a census that found nothing could have found something.
+          "$RUNNER_TEMP/vendored-hooks-venv/bin/python" scripts/name_census.py --control
+          "$RUNNER_TEMP/vendored-hooks-venv/bin/python" scripts/name_census.py
 
       # README's What's New / What's Coming are rendered from CHANGELOG.md and
       # docs/ROADMAP.yaml; a hand edit or a forecast changed without a dated

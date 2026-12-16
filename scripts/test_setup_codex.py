@@ -120,3 +120,11 @@ def test_the_real_plugin_directory_matches_the_table():
     bundled = {p.name for p in (mod.PLUGIN / "skills").iterdir() if p.is_dir() and not p.name.startswith(".")}
     in_table = {n for n, (k, _) in mod.SKILLS.items() if k in {"sync", "fork"}} | mod.ECODEX_ONLY_SKILLS
     assert bundled == in_table, (bundled ^ in_table)
+
+
+def test_a_synced_skill_does_not_point_at_a_mailbox_skill_ecodex_does_not_bundle():
+    """core's epistemic-gardening says to FYI the mesh with `/cortex-mailbox-send`; ecodex bundles
+    no such skill (the name census found the dangling reference), so the rewrite points at the tool."""
+    out = mod.transform_skill("FYI the mesh when you finish a pass — `/cortex-mailbox-send`, Flavor 1, canonical 3-form target.")
+    assert "/cortex-mailbox-send" not in out
+    assert "cortex_collab" in out
