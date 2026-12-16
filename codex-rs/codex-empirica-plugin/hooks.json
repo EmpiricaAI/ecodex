@@ -70,6 +70,13 @@
             "command": "codex-empirica-plugin run-hook SessionStart session-monitor-arm.py",
             "timeout": 10,
             "statusMessage": "Listener/loop monitor arm"
+          },
+          {
+            "type": "command",
+            "command": "codex-empirica-plugin run-hook SessionStart cortex-pull.py",
+            "timeout": 20,
+            "additionalContextLimit": 4500,
+            "statusMessage": "Cortex org skills and prompt layers"
           }
         ]
       }

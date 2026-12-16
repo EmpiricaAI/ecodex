@@ -200,10 +200,33 @@ three tiers, highest priority first:
 |---|---|---|
 | `PreToolUse` | `hooks::pre_tool_use::handle` | `sentinel-gate.py` |
 | `PostToolUse` | `hooks::post_tool_use::handle`, then `run-hook` | `tool-failure.py`, `entity-extractor.py`, `truncation-legibility.py` |
-| `SessionStart` | `hooks::session_start::handle`, then `run-hook` | host-side practice bootstrap (`src/practice_bootstrap.rs`), `session-init.py`, `ewm-protocol-loader.py`, `post-compact.py`, `session-monitor-arm.py` |
+| `SessionStart` | `hooks::session_start::handle`, then `run-hook` | host-side practice bootstrap (`src/practice_bootstrap.rs`), `session-init.py`, `ewm-protocol-loader.py`, `post-compact.py`, `session-monitor-arm.py`, `cortex-pull.py` (ecodex-owned) |
 | `UserPromptSubmit` | `hooks::user_prompt_submit::handle`, then `run-hook` | `tool-router.py`, `context-shift-tracker.py` |
 | `Stop` | `hooks::stop::handle` | `transaction-enforcer.py` |
 | `TaskCompleted`, `PostToolUseFailure`, `PreCompact`, `PostCompact`, `SessionEnd`, `SubagentStart`, `SubagentStop`, `PermissionRequest` | `run-hook` | one script each (`docs/ecodex/hook-events-roadmap.md`) |
+
+## Cortex skills and prompt layers at session start
+
+`cortex-pull.py` is ecodex-owned. At session start it runs core's `empirica skill-fetch --cortex --harness ecodex`,
+which reads Cortex with the seat's own sign-in and writes nothing, and needs empirica core 1.19.0 or newer. With an
+older core, no core, or no Cortex sign-in it does nothing and the session starts as before.
+
+- **Prompt layers** (the org, cortex and crm layers Cortex serves the seat) are added to the session context after
+  ecodex's own prompt, never replacing it. A layer is fetched again only when its sha256 in Cortex's catalogue
+  changes, and content that does not hash to that sha256 is rejected. The block is kept within 16,000 bytes
+  (the handler's `additionalContextLimit` in `hooks.json` is raised to match, because codex otherwise shows only a head
+  and tail preview of more than 2,500 tokens); a layer that does not fit is left out whole and named.
+- **Org skills** install in `$CODEX_HOME/skills/cortex-org/<name>/SKILL.md`, never beside the person's own skills. A skill
+  whose name a bundled ecodex skill has is skipped: the bundled one wins. Cortex gives no version for a skill, so
+  skills refresh at most every 12 hours (`ECODEX_CORTEX_SKILL_TTL_SECONDS`); one that left the catalogue is removed
+  from that directory and nothing else is touched.
+- **Offline or failing**: the cache in `~/.empirica/ecodex-cortex/` answers, and the hook exits 0 on every path.
+- **Off switch**: `ECODEX_CORTEX_PULL=off` makes it do nothing, for small local models where about 1.7k tokens of
+  layers a session is too much.
+
+Measured against live Cortex on 2026-12-16: 19 skills and 3 layers offered, 18 skills installed (one name is bundled),
+9.7 seconds cold, 1.2 seconds warm, 6.7 KB of layers. The tests in `tests/vendored_hooks/test_cortex_pull_hook.py` run
+the script against a fake `empirica`.
 
 ## The decision record
 
