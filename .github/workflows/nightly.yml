@@ -46,6 +46,18 @@ jobs:
         with:
           persist-credentials: false
 
+      # Ubuntu 24.04 runners restrict unprivileged user namespaces, which the Linux sandbox
+      # needs; with them off, tests that depend on its PID namespace (the network_approval
+      # rejection tests) fail every night. Upstream's own CI does the same in
+      # .github/actions/setup-ci/action.yml.
+      - name: Allow unprivileged user namespaces for the sandbox
+        working-directory: .
+        run: |
+          sudo sysctl -w kernel.unprivileged_userns_clone=1 || true
+          if sudo sysctl -a 2>/dev/null | grep -q '^kernel.apparmor_restrict_unprivileged_userns'; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
       - name: Free runner disk
         working-directory: .
         run: |
