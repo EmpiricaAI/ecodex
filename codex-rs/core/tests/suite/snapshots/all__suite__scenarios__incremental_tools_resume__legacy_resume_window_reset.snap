@@ -16,12 +16,13 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=bc31320ef10ba19b):
-        - namespace/functions; hash=2d250c977a7c40db
+00:additional_tools/developer (2; hash=5196d595165b9e62):
+        - namespace/functions; hash=a42c04c09de5bc62
           - custom/exec
           - function/wait
           - function/exec_command
           - function/write_stdin
+          - function/monitor
           - function/new_context
           - function/get_context_remaining
           - custom/apply_patch
@@ -58,12 +59,13 @@ Settings:
 ## Window 2 (after request 2: input diverged at item 03)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (2; hash=bc31320ef10ba19b):
-        - namespace/functions; hash=2d250c977a7c40db
+00:additional_tools/developer (2; hash=5196d595165b9e62):
+        - namespace/functions; hash=a42c04c09de5bc62
           - custom/exec
           - function/wait
           - function/exec_command
           - function/write_stdin
+          - function/monitor
           - function/new_context
           - function/get_context_remaining
           - custom/apply_patch
@@ -108,6 +110,7 @@ Settings: same as window 1
 11:message/developer:
     The following tools are no longer available. Do not call them:
     - functions.exec_command
+    - functions.monitor
     - functions.write_stdin
 12:message/user:
     <ENVIRONMENT_CONTEXT>

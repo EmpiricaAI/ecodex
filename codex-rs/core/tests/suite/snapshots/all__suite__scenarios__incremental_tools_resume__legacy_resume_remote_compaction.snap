@@ -16,12 +16,13 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=37da8388471b816a):
-        - namespace/functions; hash=d271b8f5fba01520
+00:additional_tools/developer (2; hash=a4d0dcea7eec442b):
+        - namespace/functions; hash=fee0e832d87aed89
           - custom/exec
           - function/wait
           - function/exec_command
           - function/write_stdin
+          - function/monitor
           - custom/apply_patch
           - function/view_image
           - function/list_agent_models
@@ -50,12 +51,13 @@ Settings:
 ## Window 2 (after request 3: input diverged at item 02)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (2; hash=37da8388471b816a):
-        - namespace/functions; hash=d271b8f5fba01520
+00:additional_tools/developer (2; hash=a4d0dcea7eec442b):
+        - namespace/functions; hash=fee0e832d87aed89
           - custom/exec
           - function/wait
           - function/exec_command
           - function/write_stdin
+          - function/monitor
           - custom/apply_patch
           - function/view_image
           - function/list_agent_models
@@ -92,6 +94,7 @@ Settings: same as window 1
 12:message/developer:
     The following tools are no longer available. Do not call them:
     - functions.exec_command
+    - functions.monitor
     - functions.write_stdin
 13:message/user:
     <ENVIRONMENT_CONTEXT>

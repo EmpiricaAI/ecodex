@@ -16,10 +16,11 @@ Settings:
   stream_options: {"reasoning_summary_delivery":"sequential_cutoff"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=6e6bdcb1481b2cdc):
-        - namespace/functions; hash=0bb7e4ba75c9e8bf
+00:additional_tools/developer (3; hash=93153d9eb309a63f):
+        - namespace/functions; hash=bdc9b95e3f513ab6
           - function/exec_command
           - function/write_stdin
+          - function/monitor
           - function/view_image
           - function/list_agent_models
         - namespace/message_user: Ask the user questions.; hash=153f54647537e468
@@ -65,10 +66,11 @@ Settings:
 ## Window 2 (after request 4: input diverged at item 01)
 Settings: same as window 1
 -- request 5 (turn) --
-00:additional_tools/developer (3; hash=6e6bdcb1481b2cdc):
-        - namespace/functions; hash=0bb7e4ba75c9e8bf
+00:additional_tools/developer (3; hash=93153d9eb309a63f):
+        - namespace/functions; hash=bdc9b95e3f513ab6
           - function/exec_command
           - function/write_stdin
+          - function/monitor
           - function/view_image
           - function/list_agent_models
         - namespace/message_user: Ask the user questions.; hash=153f54647537e468

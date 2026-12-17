@@ -16,12 +16,13 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=98d287eb9c562a82):
-        - namespace/functions; hash=e85f5115476e2894
+00:additional_tools/developer (2; hash=533be0e976daaf57):
+        - namespace/functions; hash=c216226e9ddc1eb1
           - custom/exec
           - function/wait
           - function/exec_command
           - function/write_stdin
+          - function/monitor
           - custom/apply_patch
           - function/view_image
           - function/list_agent_models
@@ -50,12 +51,13 @@ Settings:
 ## Window 2 (after request 2: input diverged at item 06)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (2; hash=98d287eb9c562a82):
-        - namespace/functions; hash=e85f5115476e2894
+00:additional_tools/developer (2; hash=533be0e976daaf57):
+        - namespace/functions; hash=c216226e9ddc1eb1
           - custom/exec
           - function/wait
           - function/exec_command
           - function/write_stdin
+          - function/monitor
           - custom/apply_patch
           - function/view_image
           - function/list_agent_models
@@ -96,12 +98,13 @@ Settings: same as window 1
 ## Window 3 (after request 4: input diverged at item 06)
 Settings: same as window 1
 -- request 5 (turn) --
-00:additional_tools/developer (2; hash=98d287eb9c562a82):
-        - namespace/functions; hash=e85f5115476e2894
+00:additional_tools/developer (2; hash=533be0e976daaf57):
+        - namespace/functions; hash=c216226e9ddc1eb1
           - custom/exec
           - function/wait
           - function/exec_command
           - function/write_stdin
+          - function/monitor
           - custom/apply_patch
           - function/view_image
           - function/list_agent_models

@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=c2e9640c7bec1ba2):
-        - namespace/functions; hash=162106905d756192
+00:additional_tools/developer (2; hash=a49ee520f68476fb):
+        - namespace/functions; hash=cb810f5ffa4c49e3
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -75,8 +75,8 @@ Settings: relative to window 1
   prompt_cache_key: "<PROMPT_CACHE_KEY 2>"
   reasoning: {"context":"all_turns","effort":"medium"}
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=736a55652dc9ecbb):
-        - namespace/functions; hash=8b783706d3dcdd1d
+00:additional_tools/developer (1; hash=9479132784a0ff5a):
+        - namespace/functions; hash=7a6e8c7e3faf1e3c
           - custom/exec
           - function/wait
 01:message/developer:

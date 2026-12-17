@@ -6,8 +6,8 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=8ca66568be8108a5):
-        - namespace/functions; hash=9ddca5e8a8f1647a
+00:additional_tools/developer (3; hash=e2c7bc3dffbe1e3c):
+        - namespace/functions; hash=3a6a7967fbab3951
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -54,8 +54,8 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
 
 ## Window 2 (after request 3: settings changed (model))
 -- request 4 (turn) --
-00:additional_tools/developer (3; hash=8ca66568be8108a5):
-        - namespace/functions; hash=9ddca5e8a8f1647a
+00:additional_tools/developer (3; hash=e2c7bc3dffbe1e3c):
+        - namespace/functions; hash=3a6a7967fbab3951
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -101,8 +101,8 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
     <command_sessions>running 1000 | write_stdin unavailable</command_sessions>
 13:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-14:additional_tools/developer (1; hash=2a7a524a5c95d741):
-        - namespace/functions; hash=429e5891e0f9c86b
+14:additional_tools/developer (1; hash=5236bd1fdcdc873a):
+        - namespace/functions; hash=09503c29e5bd6eb0
           - custom/exec
 15:message/developer:
     <model_instructions>
@@ -116,8 +116,8 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
 
 ## Window 3 (after request 5: input diverged at item 00, settings changed (model))
 -- request 6 (turn) --
-00:additional_tools/developer (3; hash=4a97a2e52d768f86):
-        - namespace/functions; hash=d15cda816acf5849
+00:additional_tools/developer (3; hash=6156b4684615347d):
+        - namespace/functions; hash=d77eaa3dd0a47af8
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -157,8 +157,8 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
     <command_sessions>running 1000</command_sessions>
 11:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-12:additional_tools/developer (1; hash=fd836d9e37127de2):
-        - namespace/functions; hash=04341bdad1d8e6f6
+12:additional_tools/developer (1; hash=08a0f1869638680b):
+        - namespace/functions; hash=78d76be656a331b3
           - custom/exec
 13:message/developer:
     <model_instructions>

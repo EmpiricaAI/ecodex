@@ -16,13 +16,14 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (4; hash=9c0d08dcb01fe65a):
-        - namespace/functions; hash=96636d25dfff0735
+00:additional_tools/developer (4; hash=25cf7e77420269f9):
+        - namespace/functions; hash=b6920a8e09d13a62
           - function/exec_command
           - function/write_stdin
           - function/list_mcp_resources
           - function/list_mcp_resource_templates
           - function/read_mcp_resource
+          - function/monitor
           - custom/apply_patch
           - function/view_image
           - function/list_agent_models

@@ -6,8 +6,8 @@ Scenario: Astra uses the catalog question schema to ask who a launch update is f
 
 ## Window 1
 -- request 1 (request) --
-00:additional_tools/developer (4; hash=f582938a95852045):
-        - namespace/functions; hash=367106090c29dbad
+00:additional_tools/developer (4; hash=cb735b0ceb33cdf4):
+        - namespace/functions; hash=8a852c1af71b965a
           - custom/exec
           - function/wait
           - function/list_agent_models

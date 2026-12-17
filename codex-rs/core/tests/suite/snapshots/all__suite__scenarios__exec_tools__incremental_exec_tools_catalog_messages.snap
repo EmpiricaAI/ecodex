@@ -6,8 +6,8 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=66de4d661c291ded):
-        - namespace/functions; hash=e1109351cbf127d1
+00:additional_tools/developer (1; hash=c204a9becd974332):
+        - namespace/functions; hash=b0e7752cff4b735a
           - custom/exec
           - function/wait
 01:message/developer:
@@ -55,8 +55,8 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 2 (after request 4: settings changed (model))
 -- request 5 (turn) --
-00:additional_tools/developer (1; hash=66de4d661c291ded):
-        - namespace/functions; hash=e1109351cbf127d1
+00:additional_tools/developer (1; hash=c204a9becd974332):
+        - namespace/functions; hash=b0e7752cff4b735a
           - custom/exec
           - function/wait
 01:message/developer:
@@ -171,8 +171,8 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 3 (after request 10: settings changed (model))
 -- request 11 (turn) --
-00:additional_tools/developer (1; hash=66de4d661c291ded):
-        - namespace/functions; hash=e1109351cbf127d1
+00:additional_tools/developer (1; hash=c204a9becd974332):
+        - namespace/functions; hash=b0e7752cff4b735a
           - custom/exec
           - function/wait
 01:message/developer:
@@ -281,8 +281,8 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
     Re-enable echo service entries: echo and cwd.
 25:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-26:additional_tools/developer (1; hash=0e77620c9acddc34):
-        - namespace/functions; hash=d7f6d9fcc4e56c56
+26:additional_tools/developer (1; hash=af412cce76fd62f1):
+        - namespace/functions; hash=2743e1659f79db93
           - custom/exec
 27:message/developer:
     <model_instructions>
@@ -293,8 +293,8 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 4 (after request 11: settings changed (model))
 -- request 12 (turn) --
-00:additional_tools/developer (1; hash=66de4d661c291ded):
-        - namespace/functions; hash=e1109351cbf127d1
+00:additional_tools/developer (1; hash=c204a9becd974332):
+        - namespace/functions; hash=b0e7752cff4b735a
           - custom/exec
           - function/wait
 01:message/developer:
@@ -403,8 +403,8 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
     Re-enable echo service entries: echo and cwd.
 25:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-26:additional_tools/developer (1; hash=0e77620c9acddc34):
-        - namespace/functions; hash=d7f6d9fcc4e56c56
+26:additional_tools/developer (1; hash=af412cce76fd62f1):
+        - namespace/functions; hash=2743e1659f79db93
           - custom/exec
 27:message/developer:
     <model_instructions>
@@ -423,8 +423,8 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 5 (after request 13: input diverged at item 00)
 -- request 14 (turn) --
-00:additional_tools/developer (1; hash=061f132033a4ccbe):
-        - namespace/functions; hash=8163a0046dbaf232
+00:additional_tools/developer (1; hash=14c9f204b627f761):
+        - namespace/functions; hash=c52e6ffa71077fa1
           - custom/exec
           - function/wait
 01:message/developer:

@@ -16,10 +16,11 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=b44756f2b8b84f6a):
-        - namespace/functions; hash=d4e82db084513a6a
+00:additional_tools/developer (2; hash=11a293666bc3e973):
+        - namespace/functions; hash=c8eb3c39fc90442d
           - function/exec_command
           - function/write_stdin
+          - function/monitor
           - custom/apply_patch
           - function/view_image
           - function/list_agent_models
@@ -94,10 +95,11 @@ Settings:
 ## Window 2 (after request 3: input repeated)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (2; hash=b44756f2b8b84f6a):
-        - namespace/functions; hash=d4e82db084513a6a
+00:additional_tools/developer (2; hash=11a293666bc3e973):
+        - namespace/functions; hash=c8eb3c39fc90442d
           - function/exec_command
           - function/write_stdin
+          - function/monitor
           - custom/apply_patch
           - function/view_image
           - function/list_agent_models

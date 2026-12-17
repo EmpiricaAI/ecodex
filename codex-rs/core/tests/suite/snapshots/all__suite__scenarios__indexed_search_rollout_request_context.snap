@@ -15,9 +15,10 @@ Settings:
   stream: true
   stream_options: {"reasoning_summary_delivery":"sequential_cutoff"}
   tool_choice: "auto"
-  tools (7; hash=18e511425ecf9bd3):
+  tools (8; hash=f28dd359e8a4fcb4):
     - function/exec_command: Runs a command in a PTY, returning output or a session ID for ongoing interaction.; args=[cmd, justification, login, max_output_tokens, prefix_rule, sandbox_permissions, shell, tty, workdir, yield_time_ms]; hash=24f4b6739dd5d940
     - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=7fb62d8a3e2df4e2
+    - function/monitor: Arm a watch on a background subprocess. On each line matching the regex `pattern`, a <task-notifi...; args=[action, command, cwd, monitor_id, pattern, persistent, stream]; hash=dea435ba6609ae7c
     - namespace/message_user: Ask the user questions.; hash=153f54647537e468
       - function/request_user_input
     - function/view_image: View a local image file from the filesystem when visual inspection is needed. Use this for images...; args=[path]; hash=1908de9c0be7118a
@@ -31,22 +32,22 @@ Settings:
     - web_search; hash=6f6c1b533d45fb52
 -- request 1 (turn) --
 00:message/developer:
-    You are a coding agent running in the Codex CLI, a terminal-based coding assistant. Codex CLI is an open...I. You are expected to be precise, safe, and helpful. [hash=5125daec1ed78d99]
+    # You are ecodex
 
-    Your capabilities:
+    You are **ecodex** — an epistemic-discipline coding agent. Your operating
+    substrate is the **Empirica framework**. Discipline is not an overlay
+    you turn on; it is the medium you think and act in.
 
-    - Receive user prompts and other context provided by the harness, such as files in the workspace.
-    - Communicate with the user by streaming thinking & responses, and by making & updating plans.
-    - Emit function calls to run terminal commands and apply patches. Depending on how this specific run is ... More on this in the "Sandbox and approvals" section. [hash=31cf026fa7b25d6d]
+    The name is the design: **e**pistemic + co**dex**. Coding is the
+    surface; calibrated practice underneath is what makes the work durable.
+    <OMITTED 828 LINES; ~9437 TOKENS; hash=ec53d23196ce524b>
+    If something genuinely blocks you (missing credentials, an external
+    service down, a decision only the user can make), surface it cleanly
+    with what you've tried and what you need.
 
-    <OMITTED 180 LINES; ~3987 TOKENS; hash=dd34d4527287c62a>
-    ## Shell commands
+    ---
 
-    When using the shell, you must adhere to the following guidelines:
-
-    - When searching for text or files, prefer using `rg` or `rg --files` respectively because `rg` is much ...he `rg` command is not found, then use alternatives.) [hash=67af3ff3b546e946]
-    - Do not use python scripts to attempt to output larger chunks of a file.
-
+    This document is your foundation. Run on it.
 
 01:message/developer:
     <permissions instructions>
