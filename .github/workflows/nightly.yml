@@ -69,7 +69,9 @@ jobs:
       - name: Build the binaries the tests look up
         run: |
           set -euo pipefail
-          cargo build -p codex-exec -p codex-linux-sandbox -p codex-rmcp-client -p codex-cli --bins
+          # codex-message-board-mcp: the agent_message_board http tests spawn it and failed with
+          # 'could not locate binary' on every nightly until it was built here.
+          cargo build -p codex-exec -p codex-linux-sandbox -p codex-rmcp-client -p codex-cli -p codex-message-board-mcp --bins
           ln -sf ecodex target/debug/codex
           # The archive holds codex-code-mode-host-x86_64-unknown-linux-musl; the
           # tests look the binary up as codex-code-mode-host.
