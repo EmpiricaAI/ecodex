@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Added
+- **A startup warning for config keys codex ignores.** A misspelled key in `config.toml` (`sandbox_modee`, `features.shell_tol`, `tui.status_lines`) used to be dropped without a word. Each one now gets a warning with its line number and the nearest valid name, in the terminal UI and in `exec`. It never fails the run, shows at most five lines plus a count, and leaves upstream's `--strict-config` as it was.
+- **A warning when a tool is dropped because its name is already taken.** A client-supplied tool with a name another tool already has (for example one called `update_plan`) was silently ignored. The user now sees one warning per thread naming the tool, saying the first registration is used, and how to turn it into a hard failure (`features.tool_registry.error_on_tool_collisions = true`). The turn still runs.
+
+### Changed
+- **Empirica core 1.19.2 hooks** are bundled; run empirica 1.19.2 or later with them.
+
+### Fixed
+- The bundled `epistemic-gardening` skill told the model to load `/cortex-mailbox-send`, a skill ecodex does not bundle; it now names the `cortex_collab` tool.
+
 ## [0.177.4] - 2026-12-15
 
 ### Changed

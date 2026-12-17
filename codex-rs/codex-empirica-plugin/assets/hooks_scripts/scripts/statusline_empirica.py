@@ -328,23 +328,28 @@ def get_active_goal(db: SessionDatabase, session_id: str) -> dict | None:
     """
     cursor = db.conn.cursor()
 
-    # Get active (non-completed) goal for this session
+    # The goal in progress: this session's first, else the practice's newest. A compaction starts a new session, and the
+    # bar used to go blank because it read this session's goals only; it also showed planned and abandoned goals, since
+    # it excluded 'completed' alone (1.19, goal b7b089cf).
+    cursor.execute("SELECT project_id FROM sessions WHERE session_id = ?", (session_id,))
+    project_row = cursor.fetchone()
+    project_id = project_row[0] if project_row else None
     cursor.execute(
         """
-        SELECT id, objective, status
+        SELECT id, objective, status, session_id
         FROM goals
-        WHERE session_id = ? AND status != 'completed'
-        ORDER BY created_timestamp DESC
+        WHERE status = 'in_progress' AND (session_id = ? OR (? IS NOT NULL AND project_id = ?))
+        ORDER BY (session_id = ?) DESC, created_timestamp DESC
         LIMIT 1
     """,
-        (session_id,),
+        (session_id, project_id, project_id, session_id),
     )
     row = cursor.fetchone()
 
     if not row:
         return None
 
-    goal_id, objective, _ = row  # _ for unused status
+    goal_id, objective, _, goal_session = row  # _ for unused status
 
     # Get completion from latest vector state (epistemic measure)
     # This is the AI's self-assessed completion, not mechanical subtask checkboxes
@@ -359,6 +364,25 @@ def get_active_goal(db: SessionDatabase, session_id: str) -> dict | None:
         (session_id,),
     )
     reflex_row = cursor.fetchone()
+    if reflex_row is None and goal_session and goal_session != session_id:
+        # Right after a compaction this session has no measurement yet while its goal was carried over: show this AI's
+        # latest completion in the practice, the same thing a normal render shows, not 0.0. Not the goal's opening session
+        # (goals.session_id never moves, so a second compaction showed a stale value), not the practice's latest (another
+        # AI's). A goal opened in this session with nothing measured stays at 0.0 (1.19.0 leftover cd279a45, 1.19.1 sweep).
+        cursor.execute(
+            """
+            SELECT completion FROM reflexes WHERE rowid = (
+                SELECT rowid FROM reflexes WHERE completion IS NOT NULL AND session_id IN (
+                    SELECT s2.session_id FROM sessions s1
+                    JOIN sessions s2 ON s2.ai_id = s1.ai_id AND s2.project_id = s1.project_id
+                    WHERE s1.session_id = ? AND s1.project_id IS NOT NULL
+                )
+                ORDER BY timestamp DESC LIMIT 1
+            )
+        """,
+            (session_id,),
+        )
+        reflex_row = cursor.fetchone()
     completion = reflex_row[0] if reflex_row and reflex_row[0] is not None else 0.0
 
     # Get subtask progress (for reference, not primary measure)
