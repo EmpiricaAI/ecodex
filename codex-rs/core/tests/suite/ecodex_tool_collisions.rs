@@ -100,7 +100,7 @@ async fn a_dropped_duplicate_tool_is_reported_and_the_turn_still_completes() -> 
         "{}",
         warnings[0]
     );
-    assert!(warnings[0].contains("ignored"), "{}", warnings[0]);
+    assert!(warnings[0].contains("only one registration is kept"), "{}", warnings[0]);
     let completed = events
         .iter()
         .find_map(|event| match event {
