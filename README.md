@@ -30,17 +30,21 @@ Beta. **`main` tracks a stable upstream codex tag**, the one recorded in `codex-
 
 `main` is the canonical branch and carries all active work. Upstream `openai/codex` is tracked through the `upstream` remote; stable upstream tags are merged in periodically. The CLI is daily-driven by the ecodex team.
 
-## What's New in 0.177.4
+## What's New in 0.177.5
 
-- Folded upstream codex 0.177.4
-- Empirica core 1.18.9 hooks
+- A startup warning for config keys codex ignores
+- A warning when a tool is dropped because its name is already taken
+- Your organisation's Cortex skills and prompt layers at session start
+- Empirica core 1.19.2 hooks
+- The nightly gates the codex-core integration suite
+- The bundled `epistemic-gardening` skill told the model to load `/cortex-mailbox-send`, a skill ecodex does not bundle; it now names the `cortex_collab` tool.
 
 The detail is in the [CHANGELOG](CHANGELOG.md).
 
 **Earlier releases**
 
+- **0.177.4** — Folded upstream codex 0.177.4
 - **0.175.0** — Folded upstream codex 0.175.0
-- **0.174.1** — Dependency fixes for advisories published since 0.174.0
 
 ## What's Coming
 

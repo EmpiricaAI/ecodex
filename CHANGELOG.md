@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.177.5] - 2026-12-18
+
 ### Added
 - **A startup warning for config keys codex ignores.** A misspelled key in `config.toml` (`sandbox_modee`, `features.shell_tol`, `tui.status_lines`) used to be dropped without a word. Each one now gets a warning with its line number and the nearest valid name, in the terminal UI and in `exec`. It never fails the run, shows at most five lines plus a count, and leaves upstream's `--strict-config` as it was.
 - **A warning when a tool is dropped because its name is already taken.** A client-supplied tool with a name another tool already has (for example one called `update_plan`) was silently ignored. The user now sees one warning per thread naming the tool, saying the first registration is used, and how to turn it into a hard failure (`features.tool_registry.error_on_tool_collisions = true`). The turn still runs.
@@ -1269,7 +1271,8 @@ alpha-only above `0.137`, so ecodex ships a clean `0.146.0` on the pinned
 
 Pre-release development. Not yet versioned. The full pre-versioning history is in the git log and on the [build/v1-plugin branch](https://github.com/EmpiricaAI/ecodex/commits/build/v1-plugin).
 
-[Unreleased]: https://github.com/EmpiricaAI/ecodex/compare/v0.177.4...HEAD
+[Unreleased]: https://github.com/EmpiricaAI/ecodex/compare/v0.177.5...HEAD
+[0.177.5]: https://github.com/EmpiricaAI/ecodex/compare/v0.177.4...v0.177.5
 [0.177.4]: https://github.com/EmpiricaAI/ecodex/compare/v0.177.4...v0.177.4
 [0.175.0]: https://github.com/EmpiricaAI/ecodex/compare/v0.175.0...v0.175.0
 [0.174.1]: https://github.com/EmpiricaAI/ecodex/compare/v0.174.0...v0.174.1
