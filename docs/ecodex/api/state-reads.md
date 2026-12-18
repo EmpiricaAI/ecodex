@@ -3,8 +3,9 @@
 For a client that sits beside ecodex (a GUI, a dashboard, a script) and wants to show what the practice is doing.
 ecodex does not put Empirica state into the app-server protocol: a client reads it from the `empirica` command
 (`--output json`, stdout only) and uses the hook events the app-server already sends. This page says what each read
-returns, as measured on 2026-12-15 against a live practice, and what it does not cover yet. Every row below was run;
-nothing here is inferred from the code.
+returns, as measured on 2026-12-15 against a live practice (the unknown-session row re-run on 2026-12-18 against core 1.19.2),
+and what it does not cover yet. Every row below was run; nothing here is inferred from the code. Where a row says
+core confirmed something, that part is core's word, not a measurement.
 
 Run with stderr discarded (`2>/dev/null`) and parse stdout alone: tips and warnings go to stderr, and mixing the
 two streams breaks a JSON parser.
@@ -72,10 +73,10 @@ does not control.
 |---|---|
 | `sessions-show` or `epistemics-list` with a session id that has no row | exit 1; stdout `{"ok": false, "error": "... not found"}`; `sessions-show` also writes a warning to stderr |
 | any read when no practice can be found | exit 1; stdout `{"ok": false, "error": "...Cannot determine sessions.db path. Tried: ..."}` |
-| `assess-state` with a session id that has no row | **exit 0, `ok: true`, `has_session: true`**, empty `vectors`, `has_checkpoint: false`; the same with a real database and with no database at all. Core confirmed it as a defect and has goaled the fix |
+| `assess-state` with a session id that has no row | core 1.19.2: **exit 1, `ok: false`, `error: "session ... not found"`** (re-run 2026-12-18). Before 1.19 it answered exit 0, `ok: true`, `has_session: true` with empty `vectors`; core fixed that, so on core 1.19 or newer test `ok` and the exit code |
 
-What follows for a client: test `ok` and the exit code on every read; do not use `has_session` from `assess-state`
-until core's fix ships, and confirm a session with `sessions-show` instead; set `EMPIRICA_SESSION_DB`.
+What follows for a client: test `ok` and the exit code on every read; on a core older than 1.19, do not trust
+`has_session` from `assess-state` and confirm a session with `sessions-show` instead; set `EMPIRICA_SESSION_DB`.
 
 ## Mapping a codex thread to an Empirica session (measured once)
 

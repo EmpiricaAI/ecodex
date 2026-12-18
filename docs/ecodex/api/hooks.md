@@ -213,15 +213,20 @@ older core, no core, or no Cortex sign-in it does nothing and the session starts
 
 - **Prompt layers** (the org, cortex and crm layers Cortex serves the seat) are added to the session context after
   ecodex's own prompt, never replacing it. A layer is fetched again only when its sha256 in Cortex's catalogue
-  changes, and content that does not hash to that sha256 is rejected. The block is kept within 16,000 bytes
+  changes, and content that does not hash to that sha256 is rejected. That hash comes from Cortex's own catalogue, so
+  the check catches corruption, not a malicious or compromised org: the block therefore opens with a line saying the
+  layers are organisation-supplied and cannot change the sandbox, approval or safety rules. The block is kept within 16,000 bytes
   (the handler's `additionalContextLimit` in `hooks.json` is raised to match, because codex otherwise shows only a head
   and tail preview of more than 2,500 tokens); a layer that does not fit is left out whole and named.
 - **Org skills** install in `$CODEX_HOME/skills/cortex-org/<name>/SKILL.md`, never beside the person's own skills. A skill
   whose name a bundled ecodex skill has is skipped: the bundled one wins. Cortex gives no version for a skill, so
   skills refresh at most every 12 hours (`ECODEX_CORTEX_SKILL_TTL_SECONDS`); one that left the catalogue is removed
-  from that directory and nothing else is touched.
-- **Offline or failing**: the cache in `~/.empirica/ecodex-cortex/` answers, and the hook exits 0 on every path.
-- **Off switch**: `ECODEX_CORTEX_PULL=off` makes it do nothing, for small local models where about 1.7k tokens of
+  from that directory and nothing else is touched (never a symlink, never on an empty catalogue answer, and no write
+  goes through a symlinked skills directory). Each layer or skill is capped at 256 KB and 100 skills.
+- **Offline or failing**: the cache in `~/.empirica/ecodex-cortex/` answers, and the hook exits 0 on every path and
+  stops starting work after 16 seconds (codex's hook timeout is 20). The cache answers even after you sign out of
+  Cortex or leave the org; delete that directory to clear it.
+- **Off switch**: `ECODEX_CORTEX_PULL=off` (also `0`, `false`, `no`) makes it do nothing, for small local models where about 1.7k tokens of
   layers a session is too much.
 
 Measured against live Cortex on 2026-12-16: 19 skills and 3 layers offered, 18 skills installed (one name is bundled),

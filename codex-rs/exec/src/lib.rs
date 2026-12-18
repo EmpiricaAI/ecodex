@@ -836,9 +836,14 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         set_parent_from_context(&exec_span, context);
     }
     // ecodex: say which config.toml keys this version ignores, with the nearest valid name.
-    config.startup_warnings.extend(
-        codex_config::ecodex_unknown_keys::unknown_config_key_warnings_in(config.codex_home.as_path()),
-    );
+    // Not when the whole user file is ignored (--ignore-user-config): its keys are not read at all.
+    if !loader_overrides.ignore_user_config {
+        config.startup_warnings.extend(
+            codex_config::ecodex_unknown_keys::unknown_config_key_warnings_in(
+                config.codex_home.as_path(),
+            ),
+        );
+    }
     let config_warnings: Vec<ConfigWarningNotification> = config
         .startup_warnings
         .iter()

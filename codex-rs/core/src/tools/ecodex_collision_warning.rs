@@ -34,8 +34,8 @@ pub(crate) fn collision_key(namespace: Option<&str>, name: &str) -> String {
 
 pub(crate) fn collision_message(key: &str) -> String {
     format!(
-        "Tool `{key}` is registered more than once. The first registration is used and the later \
-         one is ignored, so the model cannot call it. Rename one, or set \
+        "Tool `{key}` is registered more than once, and only one registration is kept; the other \
+         is dropped and the model cannot call it. Rename one, or set \
          features.tool_registry.error_on_tool_collisions = true to refuse a configuration like this."
     )
 }
@@ -95,12 +95,14 @@ mod tests {
     }
 
     #[test]
-    fn the_message_names_the_tool_says_which_registration_wins_and_how_to_refuse() {
+    fn the_message_names_the_tool_says_one_registration_is_dropped_and_how_to_refuse() {
         let message = collision_message("functions.update_plan");
         assert!(message.contains("`functions.update_plan`"), "{message}");
         assert!(message.contains("registered more than once"), "{message}");
-        assert!(message.contains("first registration is used"), "{message}");
-        assert!(message.contains("later one is ignored"), "{message}");
+        assert!(message.contains("only one registration is kept"), "{message}");
+        // Some paths drop the earlier registration (code mode's `exec`, `tool_search`), so the text
+        // must not claim the first one wins.
+        assert!(!message.contains("first registration"), "{message}");
         assert!(
             message.contains("error_on_tool_collisions = true"),
             "{message}"

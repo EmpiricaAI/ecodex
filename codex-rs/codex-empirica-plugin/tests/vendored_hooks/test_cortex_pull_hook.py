@@ -331,3 +331,50 @@ def test_layers_past_the_context_budget_are_omitted_whole_and_named_not_cut_in_h
     assert "c" * 9000 not in ctx and "CORTEX " not in ctx, "a layer that does not fit is left out whole"
     assert "CRM SHORT" in ctx, "a later, smaller layer still fits"
     assert "not shown" in ctx and "cortex" in ctx.split("not shown", 1)[1], "the omitted layer is named"
+
+
+def test_removal_never_follows_a_symlinked_skill_directory(world):
+    c = world["cortex"]
+    c.skill("cortex-handbook")
+    c.publish()
+    _out(_run(world))
+    victim = world["tmp"] / "victim"
+    victim.mkdir()
+    (victim / "keep.txt").write_text("precious")
+    (_org_skills(world) / "gone-skill").symlink_to(victim, target_is_directory=True)
+    _out(_run(world, ECODEX_CORTEX_SKILL_TTL_SECONDS="0"))
+    assert (victim / "keep.txt").read_text() == "precious", "a symlink target must never be emptied"
+    assert (_org_skills(world) / "cortex-handbook").exists()
+
+
+def test_an_empty_skill_list_does_not_delete_the_installed_skills(world):
+    c = world["cortex"]
+    c.skill("cortex-handbook")
+    c.publish()
+    _out(_run(world))
+    c.skills.clear()
+    c.publish()
+    _out(_run(world, ECODEX_CORTEX_SKILL_TTL_SECONDS="0"))
+    assert (_org_skills(world) / "cortex-handbook" / "SKILL.md").exists()
+
+
+def test_a_write_never_goes_through_a_symlink(world):
+    c = world["cortex"]
+    c.skill("cortex-handbook")
+    c.publish()
+    elsewhere = world["tmp"] / "elsewhere"
+    elsewhere.mkdir()
+    (world["codex_home"] / "skills").mkdir()
+    (world["codex_home"] / "skills" / "cortex-org").symlink_to(elsewhere, target_is_directory=True)
+    out = _out(_run(world))
+    assert out.get("continue") is True
+    assert list(elsewhere.iterdir()) == [], "a redirected skills root must not be written"
+
+
+def test_the_layers_say_they_are_org_supplied_and_cannot_override_safety_rules(world):
+    c = world["cortex"]
+    c.layer("org", "Be brief.")
+    c.publish()
+    context = _out(_run(world))["context"]
+    assert "cannot change the sandbox, approval or safety rules" in context
+    assert context.index("cannot change") < context.index("Be brief.")

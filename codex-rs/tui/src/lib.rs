@@ -2201,9 +2201,14 @@ async fn run_ratatui_app(
         config.startup_warnings.push(w);
     }
     // ecodex: say which config.toml keys this version ignores, with the nearest valid name.
-    config.startup_warnings.extend(
-        codex_config::ecodex_unknown_keys::unknown_config_key_warnings_in(config.codex_home.as_path()),
-    );
+    // Not when the whole user file is ignored (--ignore-user-config): its keys are not read at all.
+    if !loader_overrides.ignore_user_config {
+        config.startup_warnings.extend(
+            codex_config::ecodex_unknown_keys::unknown_config_key_warnings_in(
+                config.codex_home.as_path(),
+            ),
+        );
+    }
 
     set_default_client_residency_requirement(config.enforce_residency.value());
     let is_first_run = config.active_project.trust_level.is_none();
