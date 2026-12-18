@@ -122,24 +122,20 @@ jobs:
           # disagreed with it where no filtered step looked.
           cargo nextest run -p codex-config -p codex-model-provider-info -p codex-model-provider
 
-      # Informational until triaged (David, 2026-10-29): it runs and its
-      # failures show in the run, but it does not fail the workflow. On
-      # 2026-10-27 it failed 154 of 2558 here (78 locally): drifted scenario
-      # snapshots in the tree, and sandbox/approval tests the runner cannot
-      # host. A planned goal triages it; then this continue-on-error goes.
-      # continue-on-error reports the step as success even when tests fail, so
-      # the count is written to the run summary and raised as a warning.
-      - name: codex-core integration suite (core::all, informational)
-        continue-on-error: true
+      # Gating since 2026-12-18 (goal d74aaf59). It was informational from 2026-10-29: it then failed
+      # 154 of 2558 on this runner (drifted scenario snapshots, and tests the runner could not host,
+      # chiefly the Linux sandbox without unprivileged user namespaces, enabled at the top of this
+      # job). Informational meant nothing reported it, and between the 0.174.1 era and the 0.177.4
+      # fold its failures grew from 19 to 128 unnoticed. Regenerated snapshots and the namespace
+      # step took it to zero tests failing every try. nextest retries once (.config/nextest.toml),
+      # so a flake that passes on retry does not fail the run; a test that fails both tries does.
+      - name: codex-core integration suite (core::all)
         run: |
           set +e
           cargo nextest run -p codex-core --test all --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/core-all.log"
           status=${PIPESTATUS[0]}
           summary="$(grep -E '^ +Summary \[' "$RUNNER_TEMP/core-all.log" | tail -1 | sed 's/^ *//')"
-          echo "core::all (informational): ${summary:-no summary line}" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$status" -ne 0 ]; then
-            echo "::warning title=core::all (informational)::${summary:-nextest exited $status}"
-          fi
+          echo "core::all: ${summary:-no summary line}" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
       # One test is excluded by exact name until it follows ecodex (a planned
