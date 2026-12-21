@@ -22,9 +22,20 @@ def _release_fixture(tmp_path: Path, installer: str) -> tuple[Path, Path]:
     codex_rs.mkdir()
     shutil.copy2(RELEASE_SCRIPT, scripts / "release.sh")
     _write_executable(scripts / "install.sh", installer)
+    # A real one-member workspace: release.sh refreshes Cargo.lock with `cargo update
+    # --workspace --offline`, which refuses an empty workspace before reaching any verdict.
     (codex_rs / "Cargo.toml").write_text(
-        '[workspace.package]\nversion = "1.2.3"\n', encoding="utf-8"
+        '[workspace]\nmembers = ["fixture-member"]\nresolver = "2"\n\n'
+        '[workspace.package]\nversion = "1.2.3"\n',
+        encoding="utf-8",
     )
+    member = codex_rs / "fixture-member"
+    (member / "src").mkdir(parents=True)
+    (member / "Cargo.toml").write_text(
+        '[package]\nname = "fixture-member"\nversion.workspace = true\nedition = "2021"\n',
+        encoding="utf-8",
+    )
+    (member / "src" / "lib.rs").write_text("", encoding="utf-8")
     (root / "CHANGELOG.md").write_text(
         "# Changelog\n\n## [Unreleased]\n\n- audit fixture\n",
         encoding="utf-8",
