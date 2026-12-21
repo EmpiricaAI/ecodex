@@ -328,6 +328,33 @@ fi
 log "Refreshing $CARGO_LOCK"
 run_or_dry cargo update --workspace --offline --manifest-path "$CARGO_TOML"
 
+# ─── Version-bearing snapshots ───────────────────────────────────────
+# One tui snapshot records the session header "ecodex (vX)". Left at the old
+# version it fails the nightly's tui suite from the release commit on (it did,
+# for three nights after 0.177.5). Skipped when the file is absent (test fixtures).
+VERSION_SNAPSHOTS=("codex-rs/tui/tests/suite/snapshots/all__suite__focus_palette__sixel_geometry__late_sixel_geometry.snap")
+for rel in "${VERSION_SNAPSHOTS[@]}"; do
+  snap="$ECODEX_ROOT/$rel"
+  if [[ -f "$snap" ]]; then
+    log "Updating the version in $rel"
+    if [[ "$DRY_RUN" -eq 0 ]]; then
+      python3 - "$snap" "$current_version" "$new_version" <<'PY'
+import sys
+from pathlib import Path
+
+path, old, new = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+text = path.read_text(encoding="utf-8")
+needle = f"ecodex (v{old})"
+if needle not in text:
+    sys.exit(f"{path.name}: expected {needle!r}; the snapshot's version drifted from Cargo.toml")
+path.write_text(text.replace(needle, f"ecodex (v{new})"), encoding="utf-8")
+PY
+    else
+      printf '  [dry-run] snapshot version %s → %s in %s\n' "$current_version" "$new_version" "$rel" >&2
+    fi
+  fi
+done
+
 # ─── Roll CHANGELOG.md ───────────────────────────────────────────────
 # Replace `## [Unreleased]` header with `## [Unreleased]` (empty)
 # followed by `## [NEW] - YYYY-MM-DD` containing the previous Unreleased
@@ -472,6 +499,7 @@ if [[ "$GATE_CLIPPY" -eq 1 ]]; then gate_clippy; fi
 if [[ "$SKIP_COMMIT" -eq 0 ]]; then
   log "Staging + committing"
   run_or_dry git add "$CARGO_TOML" "$CARGO_LOCK" "$CHANGELOG" "$README"
+  for rel in "${VERSION_SNAPSHOTS[@]}"; do [[ -f "$ECODEX_ROOT/$rel" ]] && run_or_dry git add "$ECODEX_ROOT/$rel"; done
   run_or_dry git commit -m "release: v${new_version}"
 fi
 
