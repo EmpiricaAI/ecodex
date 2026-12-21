@@ -88,6 +88,7 @@ mod daybreak_access;
 mod deprecation_notice;
 mod direct_tool_metadata;
 mod dynamic_tool_cancellation;
+mod ecodex_did_you_mean;
 mod ecodex_tool_collisions;
 mod exec;
 mod exec_policy;

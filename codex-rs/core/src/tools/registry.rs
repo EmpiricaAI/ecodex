@@ -836,7 +836,12 @@ impl ToolRegistry {
         let registered_tool = match self.registered_tool(&tool_name) {
             Some(tool) => tool,
             None => {
-                let message = unsupported_tool_call_message(&invocation.payload, &tool_name);
+                // ecodex: name the nearest registered tool, so the model can correct a typo in one step.
+                let message = format!(
+                    "{}{}",
+                    unsupported_tool_call_message(&invocation.payload, &tool_name),
+                    super::ecodex_did_you_mean::did_you_mean_suffix(&tool_name, self.tools.keys()),
+                );
                 let log_payload = tool_log_payload(&invocation.payload, &invocation.source);
                 let mut tool_result_tags = Vec::with_capacity(2);
                 sandbox_tags.append_metric_tags(&mut tool_result_tags);
