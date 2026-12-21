@@ -225,3 +225,38 @@ def test_the_post_cut_recovery_path_does_not_ask_for_a_nightly(tmp_path: Path) -
     assert result.returncode == 0, result.stderr
     assert "--force-version: not checking the nightly" in result.stderr
     assert _gh_calls(root) == ""
+
+
+SNAPSHOT = "codex-rs/tui/tests/suite/snapshots/all__suite__focus_palette__sixel_geometry__late_sixel_geometry.snap"
+
+
+def _fixture_with_snapshot(tmp_path: Path, header: str) -> tuple[Path, Path, Path]:
+    root, script = _release_fixture(tmp_path, "#!/usr/bin/env bash\nexit 0\n")
+    snap = root / SNAPSHOT
+    snap.parent.mkdir(parents=True)
+    snap.write_text(f"---\nsource: x\n---\n  ∴ ecodex ({header})  ·  turtles\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+    subprocess.run(
+        ["git", "-C", str(root), "-c", "user.name=a", "-c", "user.email=a@example.invalid",
+         "commit", "-qm", "snapshot"],
+        check=True,
+    )
+    return root, script, snap
+
+
+def test_a_release_bumps_the_version_in_the_header_snapshot(tmp_path: Path) -> None:
+    root, script, snap = _fixture_with_snapshot(tmp_path, "v1.2.3")
+
+    result = _run_release(root, script, "--patch", "--skip-commit", "--skip-tag", "--skip-changelog")
+
+    assert "ecodex (v1.2.4)" in snap.read_text(encoding="utf-8"), result.stderr[-600:]
+    assert "v1.2.3" not in snap.read_text(encoding="utf-8")
+
+
+def test_a_snapshot_whose_version_drifted_stops_the_release(tmp_path: Path) -> None:
+    root, script, snap = _fixture_with_snapshot(tmp_path, "v0.9.9")
+
+    result = _run_release(root, script, "--patch", "--skip-commit", "--skip-tag", "--skip-changelog")
+
+    assert result.returncode != 0
+    assert "drifted from Cargo.toml" in result.stderr
