@@ -29,7 +29,7 @@ import json
 import re
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -47,7 +47,7 @@ CORPUS_GLOBS = [
 ]
 
 # A registry smaller than this was not loaded properly (measured 2026-12-16: 245 verbs).
-MIN_SIZES = {"verbs": 150, "env": 100, "features": 20, "tui_keys": 10, "skills": 10, "slash": 20}
+MIN_SIZES = {"verbs": 150, "env": 100, "features": 20, "tui_keys": 10, "skills": 10, "slash": 20, "tools": 20}
 
 SYSTEM_DIRS = {"tmp", "etc", "usr", "var", "home", "dev", "bin", "opt", "proc", "sys", "root",
                "mnt", "lib", "srv", "run", "boot", "media"}
@@ -55,7 +55,7 @@ SYSTEM_DIRS = {"tmp", "etc", "usr", "var", "home", "dev", "bin", "opt", "proc", 
 CONTROL_TEXT = """\
 Run `empirica census-phantom-verb` and `empirica goals-list --census-phantom-flag`.
 Set ECODEX_CENSUS_PHANTOM_ENV. Enable features.census_phantom_feature and tui.census_phantom_key.
-Load `/census-phantom-skill`.
+Load `/census-phantom-skill`. Call `cortex_census_phantom_tool`.
 """
 
 
@@ -67,6 +67,7 @@ class Registry:
     tui_keys: set[str]
     skill_names: set[str]
     slash_commands: set[str]
+    tool_names: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -92,6 +93,7 @@ _ENV = re.compile(r"\b((?:EMPIRICA|ECODEX)_[A-Z0-9_]+)\b")
 _FEATURE = re.compile(r"\bfeatures\.([a-z][a-z0-9_]*)\b")
 _TUI = re.compile(r"\btui\.([a-z][a-z0-9_]*)\b")
 _SKILL = re.compile(r"`/([a-z][a-z0-9-]{2,})`")
+_TOOL = re.compile(r"\b(cortex_[a-z][a-z0-9_]*)\b")
 _WORD = re.compile(r"^[a-z][a-z0-9-]*$")
 _QUOTED = re.compile(r'"[^"\n]*"|\'[^\'\n]*\'')
 
@@ -176,6 +178,9 @@ def check_text(text: str, filename: str, registry: Registry, allow: set[str]) ->
     for m in _TUI.finditer(text):
         if m.group(1) not in registry.tui_keys:
             add("tui-key", m.group(0), m.start())
+    for m in _TOOL.finditer(text):
+        if m.group(1) not in registry.tool_names:
+            add("tool", m.group(1), m.start())
     known = registry.skill_names | registry.slash_commands
     for m in _SKILL.finditer(text):
         name = m.group(1)
@@ -297,6 +302,16 @@ def _slash_commands() -> set[str]:
     return names
 
 
+def _tool_names() -> set[str]:
+    """The Cortex MCP tool names, from the snapshot scripts/gen_cortex_tool_names.py writes."""
+    path = Path(__file__).resolve().parent / "cortex_tool_names.txt"
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        raise RegistryError(f"cortex tool names not readable ({path.name}): {exc}") from exc
+    return {ln.strip() for ln in lines if ln.strip() and not ln.startswith("#")}
+
+
 def corpus_files() -> list[Path]:
     files: list[Path] = []
     for pattern in CORPUS_GLOBS:
@@ -312,6 +327,7 @@ def load_registry(corpus: list[Path]) -> Registry:
         tui_keys=_tui_keys(),
         skill_names=_skill_names(),
         slash_commands=_slash_commands(),
+        tool_names=_tool_names(),
     )
 
 
@@ -324,6 +340,7 @@ def _sizes(registry: Registry) -> dict[str, int]:
         "tui_keys": len(registry.tui_keys),
         "skills": len(registry.skill_names),
         "slash": len(registry.slash_commands),
+        "tools": len(registry.tool_names),
     }
 
 
@@ -350,12 +367,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     control = check_text(CONTROL_TEXT, "control", registry, set())
-    missed = {"verb", "flag", "env", "feature", "tui-key", "skill"} - {f.kind for f in control}
+    missed = {"verb", "flag", "env", "feature", "tui-key", "skill", "tool"} - {f.kind for f in control}
     if missed:
         print(f"name census: the positive control was NOT flagged for {sorted(missed)}", file=sys.stderr)
         return 1
     if options.control:
-        print(f"name census control: all 6 kinds flagged; registries {sizes}")
+        print(f"name census control: all 7 kinds flagged; registries {sizes}")
         return 0
 
     findings: list[Finding] = []
@@ -365,7 +382,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f)
     print(
         f"name census: {len(corpus)} files, {len(findings)} findings; registries {sizes}; "
-        f"control flagged all 6 kinds",
+        f"control flagged all 7 kinds",
         file=sys.stderr,
     )
     return 1 if findings else 0
