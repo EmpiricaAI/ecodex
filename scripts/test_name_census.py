@@ -41,6 +41,7 @@ def _registry() -> nc.Registry:
         tui_keys={"status_line", "theme"},
         skill_names={"practice-model", "forecast"},
         slash_commands={"model", "new"},
+        tool_names={"cortex_collab", "cortex_propose"},
     )
 
 
@@ -130,7 +131,7 @@ def test_allowlist_parsing_keeps_kind_and_name_and_requires_a_reason():
 
 def test_the_control_text_is_flagged_once_per_kind_by_a_working_registry():
     findings = nc.check_text(nc.CONTROL_TEXT, "control", _registry(), set())
-    assert {f.kind for f in findings} == {"verb", "flag", "env", "feature", "tui-key", "skill"}
+    assert {f.kind for f in findings} == {"verb", "flag", "env", "feature", "tui-key", "skill", "tool"}
 
 
 def test_a_flag_named_inside_a_quoted_argument_is_text_not_a_flag():
@@ -141,3 +142,18 @@ def test_a_flag_named_inside_a_quoted_argument_is_text_not_a_flag():
 def test_a_real_phantom_flag_outside_the_quotes_is_still_flagged():
     got = _run("`empirica goals-list --ai-id \"x --ok\" --bogus2`")
     assert got == [("flag", "goals-list --bogus2")]
+
+
+def test_a_real_cortex_tool_is_clean_and_a_phantom_one_is_flagged():
+    assert _run("Send it with `cortex_collab` or `cortex_propose`.") == []
+    assert _run("Send it with `cortex_colab`.") == [("tool", "cortex_colab")]
+
+
+def test_a_near_miss_that_is_not_a_cortex_tool_is_not_flagged():
+    assert _run("The cortex plugin and a cortex layer; see cortex.md.") == []
+
+
+def test_the_tool_names_snapshot_loads_and_names_the_tools_ecodex_ships():
+    names = nc._tool_names()
+    assert len(names) >= nc.MIN_SIZES["tools"]
+    assert {"cortex_collab", "cortex_propose"} <= names
