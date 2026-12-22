@@ -110,6 +110,8 @@ jobs:
           cargo nextest run -p codex-core --lib --no-tests=fail -E 'test(monitor::tests)'
           cargo nextest run -p codex-core --lib --no-tests=fail -E 'test(ecodex_collision_warning)'
           cargo nextest run -p codex-core --test all --no-tests=fail -E 'test(ecodex_tool_collisions)'
+          cargo nextest run -p codex-core --lib --no-tests=fail -E 'test(ecodex_did_you_mean)'
+          cargo nextest run -p codex-core --test all --no-tests=fail -E 'test(ecodex_did_you_mean)'
           cargo nextest run -p codex-hooks --no-tests=fail -E 'test(task_completed)'
           cargo nextest run -p codex-protocol --no-tests=fail -E 'test(writable_git)'
           cargo nextest run -p codex-config --no-tests=fail -E 'test(openai_entry)'

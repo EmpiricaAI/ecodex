@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Added
+- **A tool call with a mistyped name now names the nearest tool.** A model that calls `update_pln` used to get a bare `unsupported call: update_pln` and often retried it; the reply now ends with ``Did you mean `update_plan`?`` when a registered tool in the same namespace is a near miss, and is unchanged when none is.
+
 ## [0.177.5] - 2026-12-18
 
 ### Added

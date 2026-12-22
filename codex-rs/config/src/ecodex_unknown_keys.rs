@@ -187,7 +187,7 @@ fn collect_properties(node: &serde_json::Value, keys: &mut BTreeSet<String>) {
 }
 
 /// The closest candidate, if it is near enough to be a likely typo of `name`.
-fn nearest(name: &str, candidates: &[String]) -> Option<String> {
+pub fn nearest(name: &str, candidates: &[String]) -> Option<String> {
     let limit = (name.chars().count() / 3).clamp(1, 3);
     candidates
         .iter()
